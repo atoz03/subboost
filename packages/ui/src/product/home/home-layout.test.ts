@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   buttons: [] as any[],
   tabs: [] as any[],
   links: [] as any[],
+  quickMode: undefined as any,
   subscriptionDialog: undefined as any,
   yamlHighlight: undefined as any,
   interactions: {
@@ -83,7 +84,10 @@ vi.mock("@subboost/ui/components/ui/tabs", () => ({
 }));
 
 vi.mock("@subboost/ui/product/converter/quick-mode", () => ({
-  QuickMode: () => React.createElement("div", null, "quick-mode"),
+  QuickMode: (props: any) => {
+    mocks.quickMode = props;
+    return React.createElement("div", null, "quick-mode");
+  },
 }));
 
 vi.mock("@subboost/ui/product/converter/advanced-mode", () => ({
@@ -172,6 +176,7 @@ describe("HomeLayout", () => {
     mocks.buttons = [];
     mocks.tabs = [];
     mocks.links = [];
+    mocks.quickMode = undefined;
     mocks.subscriptionDialog = undefined;
     mocks.yamlHighlight = undefined;
     vi.stubGlobal("window", { location: { href: "" } });
@@ -208,6 +213,7 @@ describe("HomeLayout", () => {
     expect(mocks.buttons[0]).toMatchObject({ disabled: true });
     expect(mocks.buttons[1]).toMatchObject({ disabled: true });
     expect(mocks.buttons[2]).toMatchObject({ disabled: true });
+    expect(mocks.quickMode.templateUpload).toBeNull();
     expect(mocks.subscriptionDialog).toMatchObject({
       open: false,
       subscriptionName: "Primary",
@@ -274,6 +280,7 @@ describe("HomeLayout", () => {
     expect(handleGenerate).toHaveBeenCalledWith("advanced");
     expect(onConfigImport).toHaveBeenCalled();
     expect(onConfigExport).toHaveBeenCalled();
+    expect(mocks.quickMode.templateUpload).toBeNull();
     expect(handleDownload).toHaveBeenCalledWith("advanced");
     expect(subscription.handleGenerateSubscription).toHaveBeenCalledWith("advanced");
     expect(mocks.subscriptionDialog).toMatchObject({

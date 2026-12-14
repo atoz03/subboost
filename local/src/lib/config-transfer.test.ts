@@ -70,6 +70,14 @@ describe("local config transfer", () => {
     });
   });
 
+  it("round-trips shared health checks with the exported configuration", () => {
+    const document = buildConfigTransferDocument({ ...initialState, sharedHealthChecks: true });
+
+    expect(document.config.sharedHealthChecks).toBe(true);
+    expect(parseConfigTransferDocument(document).config.sharedHealthChecks).toBe(true);
+    expect(parseConfigTransferDocument(buildConfigTransferDocument(initialState)).config.sharedHealthChecks).toBe(false);
+  });
+
   it("continues to accept old template-only transfer files", () => {
     const current = buildConfigTransferDocument(initialState);
     const parsed = parseConfigTransferDocument({

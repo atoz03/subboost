@@ -10,7 +10,7 @@ services:
         APP_VERSION_TOKEN: ${APP_VERSION_TOKEN:-}
     restart: unless-stopped
     ports:
-      - "${SUBBOOST_PORT:-3000}:3000"
+      - "${SUBBOOST_BIND_ADDRESS:+${SUBBOOST_BIND_ADDRESS}:}${SUBBOOST_PORT:-3000}:3000"
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY}

@@ -6,6 +6,12 @@ import { createRulesProductApi } from "@subboost/ui/product/api-adapter";
 import { LOCAL_AUTO_UPDATE_POLICY } from "@local/lib/auto-update-policy";
 import { withCsrfHeaders } from "@subboost/ui/lib/csrf";
 
+const csrfAwareFetch: typeof fetch = (input, init) => {
+  const method = init?.method?.toUpperCase() ?? "GET";
+  if (method === "GET" || method === "HEAD") return globalThis.fetch(input, init);
+  return globalThis.fetch(input, { ...init, headers: withCsrfHeaders(init?.headers) });
+};
+
 export const localHomeAdapter: HomeSurfaceAdapter = {
   loginHref: "/login",
   productApi: {
@@ -29,7 +35,7 @@ export const localHomeAdapter: HomeSurfaceAdapter = {
       catalogEnabled: false,
       builtinEngagementEnabled: false,
     },
-    rules: createRulesProductApi(),
+    rules: createRulesProductApi({ fetchImpl: csrfAwareFetch }),
   },
   loadSubscription: (id) => fetch(`/api/subscriptions/${encodeURIComponent(id)}`, { cache: "no-store" }),
   subscription: {

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { apiError, getStringField, jsonBodyError, LOCAL_JSON_BODY_LIMITS, readJsonBody } from "@local/lib/http";
+import { apiError, getStringField, jsonBodyError } from "@local/lib/http";
 import { verifyLocalUser } from "@local/lib/local-user-service";
 import {
   createSession,
@@ -8,6 +8,8 @@ import {
   CSRF_COOKIE,
   SESSION_COOKIE,
 } from "@local/lib/session";
+import { enterUnknownLoginQueue } from "@local/lib/login-queue";
+import { readLoginBody } from "@local/lib/login-body";
 import {
   consumeLocalRateLimit,
   getTrustedClientRateLimitKey,
@@ -30,26 +32,42 @@ export async function POST(request: Request) {
     }
   }
 
-  const parsedBody = await readJsonBody(request, LOCAL_JSON_BODY_LIMITS.small);
+  const read = await readLoginBody(request);
+  if (read.kind === "limited") return localRateLimitResponse("Too many login attempts. Try again later.", 1);
+  if (read.kind === "timeout") return apiError("Request body timed out.", "BAD_REQUEST", 408);
+  if (read.kind === "aborted") return apiError("Request body was interrupted.", "BAD_REQUEST", 400);
+  const parsedBody = read.result;
   if (!parsedBody.ok) return jsonBodyError(parsedBody);
   const body = parsedBody.value;
 
   const username = getStringField(body, "username");
   const password = getStringField(body, "password");
-  const usernameLimitKey = hashLocalRateLimitKey(username.toLowerCase() || "missing");
-  const usernameLimit = consumeLocalRateLimit("auth-login-username", usernameLimitKey, {
-    limit: 8,
-    windowMs: LOGIN_WINDOW_MS,
-  });
-  if (!usernameLimit.allowed) {
-    return localRateLimitResponse("Too many login attempts. Try again later.", usernameLimit.retryAfterSeconds);
+  if (!username || !password) return apiError("Invalid username or password.", "UNAUTHORIZED", 401);
+  const usernameLimitKey = clientKey ? hashLocalRateLimitKey(`${clientKey}:${username.toLowerCase()}`) : null;
+  if (usernameLimitKey) {
+    const usernameLimit = consumeLocalRateLimit("auth-login-client-username", usernameLimitKey, {
+      limit: 8,
+      windowMs: LOGIN_WINDOW_MS,
+    });
+    if (!usernameLimit.allowed) {
+      return localRateLimitResponse("Too many login attempts. Try again later.", usernameLimit.retryAfterSeconds);
+    }
   }
-  const user = await verifyLocalUser(username, password);
+  const release = clientKey ? null : await enterUnknownLoginQueue(request.signal);
+  if (!clientKey && !release) {
+    return localRateLimitResponse("Too many login attempts. Try again later.", 10);
+  }
+  let user;
+  try {
+    user = await verifyLocalUser(username, password);
+  } finally {
+    release?.();
+  }
   if (!user) {
     return apiError("Invalid username or password.", "UNAUTHORIZED", 401);
   }
 
-  resetLocalRateLimit("auth-login-username", usernameLimitKey);
+  if (usernameLimitKey) resetLocalRateLimit("auth-login-client-username", usernameLimitKey);
 
   const session = await createSession({ userId: user.id, username: user.username });
   const response = NextResponse.json({ success: true, user, csrfToken: session.csrfToken });

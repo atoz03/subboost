@@ -173,6 +173,7 @@ export function createTemplateActions(
           mixedPort: typeof migratedConfig.mixedPort === "number" ? migratedConfig.mixedPort : state.mixedPort,
           allowLan: typeof migratedConfig.allowLan === "boolean" ? migratedConfig.allowLan : state.allowLan,
           testUrl: typeof migratedConfig.testUrl === "string" ? migratedConfig.testUrl : state.testUrl,
+          sharedHealthChecks: migratedConfig.sharedHealthChecks === true,
           testInterval:
             typeof migratedConfig.testInterval === "number" ? migratedConfig.testInterval : state.testInterval,
           ruleProviderBaseUrl:

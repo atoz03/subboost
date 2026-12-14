@@ -122,4 +122,34 @@ describe("local home page adapter", () => {
     expect((fetch as any).mock.calls.at(-1)[0]).toBe("/api/subscriptions/sub%2F1");
     expect((fetch as any).mock.calls.at(-1)[1]).toEqual(expect.objectContaining({ method: "PUT" }));
   });
+
+  it("adds CSRF headers to rule detection posts but not to rule searches", async () => {
+    const rules = localHomeAdapter.productApi?.rules;
+    expect(rules?.detectRuleSet).toBeDefined();
+
+    mocks.readJsonResponse.mockResolvedValueOnce({ format: "text", behavior: "domain" });
+    await expect(rules!.detectRuleSet!({ url: "https://example.test/rules" })).resolves.toEqual({
+      format: "text",
+      behavior: "domain",
+    });
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/api/rules/detect",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ url: "https://example.test/rules" }) })
+    );
+    expect(mocks.withCsrfHeaders).toHaveBeenCalledTimes(1);
+    expect(mocks.withCsrfHeaders).toHaveBeenLastCalledWith({ "Content-Type": "application/json" });
+
+    mocks.readJsonResponse.mockResolvedValueOnce({ totalRules: 3 });
+    await expect(rules!.getTotalRules!()).resolves.toBe(3);
+    expect(mocks.withCsrfHeaders).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps template catalog and personal template pickers disabled without template routes", () => {
+    const templates = localHomeAdapter.productApi?.templates;
+
+    expect(templates).toEqual({ catalogEnabled: false, builtinEngagementEnabled: false });
+    expect(templates?.loadCatalogTemplates).toBeUndefined();
+    expect(templates?.loadMyTemplates).toBeUndefined();
+    expect(templates?.loadTemplateDetail).toBeUndefined();
+  });
 });

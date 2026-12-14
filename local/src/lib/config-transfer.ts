@@ -52,6 +52,7 @@ export function buildConfigTransferDocument(state: ConfigState): ConfigTransferD
       allowLan: state.allowLan,
       testUrl: state.testUrl,
       testInterval: state.testInterval,
+      sharedHealthChecks: state.sharedHealthChecks,
       ruleProviderBaseUrl: state.ruleProviderBaseUrl,
       cnIpNoResolve: state.cnIpNoResolve,
       experimentalCnUseCnRuleSet: state.experimentalCnUseCnRuleSet,

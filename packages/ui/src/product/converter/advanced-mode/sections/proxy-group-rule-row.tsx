@@ -122,7 +122,7 @@ export function ProxyGroupRuleSetRow({
   name: string;
   path: string;
   source: Exclude<RuleSource, "manual">;
-  behavior: "domain" | "ipcidr";
+  behavior: "domain" | "ipcidr" | "classical";
   noResolve?: boolean;
   state?: ProxyGroupRuleRowState;
   actions?: React.ReactNode;
@@ -149,12 +149,14 @@ export function ProxyGroupManualRuleRow({
   item,
   targets,
   currentTargetName,
+  currentTarget,
   onMove,
   onRemove,
 }: {
   item: CustomRuleListItem;
   targets: ProxyGroupRuleTargetOption[];
   currentTargetName: string;
+  currentTarget?: ProxyGroupRuleTargetOption;
   onMove: (item: CustomRuleListItem, target: ProxyGroupRuleTargetOption) => void;
   onRemove: (item: CustomRuleListItem) => void;
 }) {
@@ -180,7 +182,7 @@ export function ProxyGroupManualRuleRow({
             ariaLabel={`移动 ${rule.value} 规则`}
             targets={targets}
             kinds={["module", "custom"]}
-            currentTarget={{ name: currentTargetName }}
+            currentTarget={currentTarget ?? { name: currentTargetName }}
             onMove={(target) => onMove(item, target)}
           />
           <Button
@@ -302,8 +304,8 @@ function RuleSourceBadge({ source }: { source: RuleSource }) {
   );
 }
 
-function RuleBehaviorBadge({ behavior }: { behavior: "domain" | "ipcidr" }) {
-  return <RuleTextBadge>{behavior === "ipcidr" ? "IP" : "域名"}</RuleTextBadge>;
+function RuleBehaviorBadge({ behavior }: { behavior: "domain" | "ipcidr" | "classical" }) {
+  return <RuleTextBadge>{behavior === "ipcidr" ? "IP" : behavior === "classical" ? "综合" : "域名"}</RuleTextBadge>;
 }
 
 function RuleTextBadge({ children }: { children: React.ReactNode }) {
