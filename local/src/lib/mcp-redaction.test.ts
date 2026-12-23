@@ -204,4 +204,61 @@ sniffer:
       listeners: [{ name: "l", type: "mixed", port: 1 }],
     });
   });
+
+  it("handles non-record, non-array, and scalar edge inputs safely", () => {
+    expect(
+      redactSubscriptionConfig({
+        proxyProviders: "raw-string",
+        "proxy-providers": { bad: "not-an-object" },
+        nested: [{ token: "secret", ok: 1 }],
+      })
+    ).toEqual({
+      proxyProviders: "[REDACTED]",
+      "proxy-providers": { bad: "[REDACTED]" },
+      nested: [{ ok: 1 }],
+    });
+
+    expect(redactNodeCatalog("not-an-array")).toEqual([]);
+    expect(redactNodeCatalog([null, { name: 123, type: 456 }])).toEqual([
+      { name: "", type: "" },
+      { name: "", type: "" },
+    ]);
+
+    expect(
+      redactSubscriptionSummary({
+        id: "sub-2",
+        name: "Sub 2",
+        isPrimary: false,
+        updatedAt: "2026-01-02T00:00:00.000Z",
+        lastUpdatedAt: undefined,
+      })
+    ).toEqual({
+      id: "sub-2",
+      name: "Sub 2",
+      isPrimary: false,
+      nodeCount: 0,
+      sourceCount: 0,
+      autoUpdateInterval: null,
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      lastUpdatedAt: null,
+    });
+
+    expect(
+      redactClashConfigObject({
+        proxies: [null, { name: 1, type: 2 }],
+        "proxy-providers": { bad: "raw" },
+        listeners: ["raw-listener"],
+      })
+    ).toEqual({
+      proxies: [
+        { name: "", type: "", redacted: true },
+        { name: "", type: "", redacted: true },
+      ],
+      "proxy-providers": { bad: "raw" },
+      listeners: ["raw-listener"],
+    });
+
+    expect(redactClashYaml("just-a-scalar").trim()).toBe("just-a-scalar");
+    expect(redactClashYaml("null").trim()).toBe("{}");
+  });
 });
