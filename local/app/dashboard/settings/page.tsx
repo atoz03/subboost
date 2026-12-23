@@ -9,7 +9,6 @@ import { SwitchField } from "@subboost/ui/components/ui/switch-field";
 import { toast } from "@subboost/ui/components/ui/toaster";
 import { withCsrfHeaders } from "@subboost/ui/lib/csrf";
 import { useUserStore } from "@subboost/ui/store/user-store";
-import { LocalUpdateCard } from "@local/components/local-update-card";
 
 type LocalUserSummary = {
   id: string;
@@ -18,7 +17,6 @@ type LocalUserSummary = {
   updatedAt: string;
   lastLoginAt: string | null;
   subscriptionCount: number;
-  templateCount: number;
 };
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -205,7 +203,6 @@ export default function SettingsPage() {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
-        {user && <LocalUpdateCard />}
         <Card className="xl:col-span-1">
           <CardHeader className="flex flex-row items-center gap-3 space-y-0">
             <div className="rounded-lg bg-indigo-500/20 p-2 text-indigo-300">
@@ -347,9 +344,7 @@ export default function SettingsPage() {
                         创建于 {formatDate(item.createdAt)}，最近登录 {formatDate(item.lastLoginAt)}
                       </div>
                     </div>
-                    <div className="text-sm text-fg-60">
-                      {item.subscriptionCount} 个订阅 / {item.templateCount} 个模板记录
-                    </div>
+                    <div className="text-sm text-fg-60">{item.subscriptionCount} 个订阅</div>
                   </div>
                 </div>
               ))}

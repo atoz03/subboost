@@ -1,9 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runLocalSubscriptionAutoUpdateCron } from "@local/lib/auto-update-service";
-import { refreshRuleIndex } from "@local/lib/rule-catalog";
 import * as updateSubscriptionsRoute from "../app/api/cron/update-subscriptions/route";
-import * as updateRuleIndexRoute from "../app/api/cron/update-rule-index/route";
 
 const leaseMocks = vi.hoisted(() => ({
   acquire: vi.fn(),
@@ -15,10 +13,6 @@ const leaseMocks = vi.hoisted(() => ({
 
 vi.mock("@local/lib/auto-update-service", () => ({
   runLocalSubscriptionAutoUpdateCron: vi.fn(),
-}));
-
-vi.mock("@local/lib/rule-catalog", () => ({
-  refreshRuleIndex: vi.fn(),
 }));
 
 vi.mock("@local/lib/job-lease", () => ({
@@ -67,20 +61,6 @@ beforeEach(() => {
     failedSubscriptions: [],
     updatedUsers: [],
     topHosts: [],
-  });
-  vi.mocked(refreshRuleIndex).mockResolvedValue({
-    status: "skipped",
-    index: { geosite: [], geoip: [], fetchedAt: 1, expiresAt: 2, source: "remote" },
-    diff: {
-      fetchedAt: 1,
-      totalRemoteRules: 0,
-      totalCuratedRules: 0,
-      missingCuratedRules: [],
-      missingModuleRuleRefs: [],
-      duplicateCuratedRuleIds: [],
-      unknownCategories: [],
-      remoteOnlySample: [],
-    },
   });
 });
 
@@ -149,17 +129,5 @@ describe("local cron routes", () => {
       code: "JOB_LEASE_LOST",
     });
     expect(leaseMocks.release).toHaveBeenCalled();
-  });
-
-  it("runs the rule index refresh cron when authorized", async () => {
-    const response = await updateRuleIndexRoute.POST(
-      new Request("http://local.test/api/cron/update-rule-index", {
-        method: "POST",
-        headers: { Authorization: "bearer secret-1" },
-      })
-    );
-    expect(response.status).toBe(200);
-    expect(refreshRuleIndex).toHaveBeenCalledWith({ force: false });
-    expect((await readJson(response)).success).toBe(true);
   });
 });

@@ -76,6 +76,6 @@ describe("DnsSection", () => {
     });
 
     captures.textareas[0].onChange({ target: { value: "mixed-port: 7890" } });
-    expect(captures.store.setDnsYaml).toHaveBeenCalledWith("mixed-port: 7890");
+    expect(captures.store.setDnsYaml).toHaveBeenCalledWith("mixed-port: 7890", { typing: true });
   });
 });

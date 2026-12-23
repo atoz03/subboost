@@ -18,7 +18,9 @@ vi.mock("react", async (importOriginal) => {
   return {
     ...actual,
     useCallback: (callback: unknown) => callback,
+    useLayoutEffect: (effect: () => void) => effect(),
     useMemo: (factory: () => unknown) => factory(),
+    useRef: (initial: unknown) => ({ current: initial }),
     useState: (initial: unknown) => {
       const value = initial === null ? mocks.draggingKey : initial;
       const setter = vi.fn();
@@ -84,8 +86,9 @@ vi.mock("@subboost/core/proxy-group-name", () => ({
 }));
 
 vi.mock("@subboost/ui/store/config-store", () => ({
-  useConfigStore: () => mocks.store,
+  useConfigStore: (selector: any) => selector(mocks.store),
 }));
+vi.mock("zustand/react/shallow", () => ({ useShallow: (selector: any) => selector }));
 
 import { ProxyGroupAdvancedPanel } from "./proxy-group-advanced-panel";
 
@@ -110,8 +113,9 @@ function flattenElements(value: React.ReactNode): TestElement[] {
       return;
     }
     if (!React.isValidElement(item)) return;
-    if (typeof item.type === "function") {
-      visit((item.type as (props: unknown) => React.ReactNode)(item.props));
+    const component = (item.type as { type?: unknown }).type ?? item.type;
+    if (typeof component === "function") {
+      visit((component as (props: unknown) => React.ReactNode)(item.props));
       return;
     }
     out.push(item as TestElement);
@@ -221,8 +225,8 @@ describe("ProxyGroupAdvancedPanel interactions", () => {
 
     expect(onChange).toHaveBeenCalledWith({ sourceIds: ["source-a", "source-b"] });
     expect(onChange).toHaveBeenCalledWith({ regions: ["us", "hk"] });
-    expect(onChange).toHaveBeenCalledWith({ includeRegex: "IEPL" });
-    expect(onChange).toHaveBeenCalledWith({ excludeRegex: "Test" });
+    expect(onChange).toHaveBeenCalledWith({ includeRegex: "IEPL" }, { typing: true });
+    expect(onChange).toHaveBeenCalledWith({ excludeRegex: "Test" }, { typing: true });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ memberOrder: expect.any(Array) }));
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -236,6 +240,33 @@ describe("ProxyGroupAdvancedPanel interactions", () => {
     );
     expect(mocks.stateSetters[0]).toHaveBeenCalledWith("direct:DIRECT");
     expect(mocks.stateSetters[0]).toHaveBeenCalledWith(null);
+  });
+
+  it("renders a member row again only when the row itself changes", () => {
+    const tree = ProxyGroupAdvancedPanel({
+      target: { kind: "custom", id: "media", name: "Media" },
+      advanced: {},
+      onChange: vi.fn(),
+      rulesCount: 0,
+      rulesContent: null,
+    });
+    const memoizedRows: TestElement[] = [];
+    const visit = (item: React.ReactNode): void => {
+      if (Array.isArray(item)) item.forEach(visit);
+      if (!React.isValidElement<Record<string, any>>(item)) return;
+      if ((item.type as { compare?: unknown }).compare) memoizedRows.push(item);
+      visit(item.props.children);
+    };
+    visit(tree);
+    const row = memoizedRows.find((element) => element.props.member.name === "Japan Source") as TestElement;
+    const { compare } = row.type as unknown as { compare: (left: unknown, right: unknown) => boolean };
+    const { member } = row.props;
+
+    // Every edit resolves the members again, which gives equal members as new objects.
+    expect(compare(row.props, { ...row.props, member: { ...member } })).toBe(true);
+    expect(compare(row.props, { ...row.props, member: { ...member, name: "Renamed" } })).toBe(false);
+    expect(compare(row.props, { ...row.props, member: { ...member, key: "node:Other" } })).toBe(false);
+    expect(compare(row.props, { ...row.props, isDragging: true })).toBe(false);
   });
 
   it("ignores member drops without a real move target", () => {

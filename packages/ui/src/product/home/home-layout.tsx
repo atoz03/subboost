@@ -3,7 +3,6 @@
 import * as React from "react";
 import {
   Download,
-  AlertTriangle,
   ExternalLink,
   Eye,
   Loader2,
@@ -17,8 +16,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@subboost/ui/component
 import { QuickMode } from "@subboost/ui/product/converter/quick-mode";
 import { AdvancedMode } from "@subboost/ui/product/converter/advanced-mode";
 import { UnsavedPrompt } from "@subboost/ui/product/home/unsaved-prompt";
+import { GeneratedYamlPreview } from "@subboost/ui/product/preview/generated-yaml-preview";
 import { VisualGraph } from "@subboost/ui/product/preview/visual-graph";
-import { YamlHighlight } from "@subboost/ui/product/preview/diff-highlight";
 import { SubscriptionLinkDialog } from "@subboost/ui/product/home/subscription-link-dialog";
 import { artisticTabsIconClassName, artisticTabsListClassName, artisticTabsTriggerClassName } from "@subboost/ui/components/ui/artistic-nav";
 import { useProductInteractionAdapter, type ProductMode } from "@subboost/ui/product/interactions";
@@ -67,8 +66,8 @@ type Props = {
   isLoadingEditingSubscription: boolean;
   editSubscriptionId: string | null;
 
-  generatedYaml: string;
-  generatedYamlError: string | null;
+  /** The current config generates without errors, so it can be downloaded or saved. */
+  hasGeneratedConfig: boolean;
   configLoading: boolean;
   hasValidSources: boolean;
 
@@ -90,6 +89,13 @@ type Props = {
 const DESKTOP_PANEL_MIN_HEIGHT_CLASS = "lg:min-h-[39rem]";
 const DESKTOP_PANEL_CONTENT_MIN_HEIGHT_CLASS = "lg:min-h-[30rem]";
 
+// These panels follow the config store themselves and are slow to render with many nodes, so renders
+// of the page around them, such as typing in the subscription dialog, must not reach them.
+const QuickModePanel = React.memo(QuickMode);
+const AdvancedModePanel = React.memo(AdvancedMode);
+const YamlPanel = React.memo(GeneratedYamlPreview);
+const VisualGraphPanel = React.memo(VisualGraph);
+
 export function HomeLayout({
   showAiColumn,
   user,
@@ -97,8 +103,7 @@ export function HomeLayout({
   editingSubscription,
   isLoadingEditingSubscription,
   editSubscriptionId,
-  generatedYaml,
-  generatedYamlError,
+  hasGeneratedConfig,
   configLoading,
   hasValidSources,
   handleGenerate,
@@ -166,7 +171,7 @@ export function HomeLayout({
                   <CardTitle className="text-base lg:text-lg flex items-center gap-2 min-w-0">
                     <Settings2 className="h-5 w-5 text-indigo-400" />
                     <span className="shrink-0">配置生成器</span>
-                    {isLoadingEditingSubscription && editSubscriptionId && (
+                    {isLoadingEditingSubscription && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/20 bg-indigo-500/10 px-2 py-0.5 text-[10px] text-indigo-100/90">
                         <Loader2 className="h-3 w-3 animate-spin" />
                         加载订阅中...
@@ -199,13 +204,13 @@ export function HomeLayout({
                   className="mt-0 flex flex-col data-[state=inactive]:hidden lg:absolute lg:inset-0 lg:overflow-y-auto custom-scrollbar lg:px-1 lg:py-0.5"
                 >
                   {/* This edition has no template library; configuration transfer replaces template upload. */}
-                  <QuickMode templateUpload={null} />
+                  <QuickModePanel templateUpload={null} />
                 </TabsContent>
                 <TabsContent
                   value="advanced"
                   className="mt-0 data-[state=inactive]:hidden lg:absolute lg:inset-0 lg:overflow-y-auto custom-scrollbar lg:px-1 lg:py-0.5"
                 >
-                  <AdvancedMode />
+                  <AdvancedModePanel />
                 </TabsContent>
               </CardContent>
               <CardFooter className="justify-center gap-2 flex-shrink-0 pt-3 flex-row flex-wrap">
@@ -269,54 +274,20 @@ export function HomeLayout({
                   <div className="h-[clamp(420px,70vh,820px)] lg:h-full rounded-xl bg-code-panel border border-code-panel-border overflow-auto custom-scrollbar">
                     {/* 代码面板在浅色主题下也保持深色，内部按深色变量取色 */}
                     <div data-theme="dark" className="contents">
-                    {generatedYamlError ? (
-                      <div className="h-full p-4 text-sm text-rose-200">
-                        <div className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0 text-rose-300" />
-                          <div>
-                            <div className="font-medium text-rose-100">基础和 DNS 配置有错误</div>
-                            <pre className="mt-2 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-rose-100/90">
-                              {generatedYamlError}
-                            </pre>
-                          </div>
-                        </div>
-                      </div>
-                    ) : generatedYaml ? (
-                      <YamlHighlight content={generatedYaml} className="h-full" />
-                    ) : (
-                      <pre className="p-4 font-mono text-xs text-fg-60 whitespace-pre">
-                        {`# 请先添加订阅或节点
-# 配置将在此处预览
-
-# 示例配置结构:
-# proxies:
-#   - name: "节点名称"
-#     type: vmess
-#     ...
-#
-# proxy-groups:
-#   - name: "🚀 节点选择"
-#     type: select
-#     ...
-#
-# rules:
-#   - RULE-SET,xxx,代理组
-#   ...`}
-                      </pre>
-                    )}
+                      <YamlPanel />
                     </div>
                   </div>
                 </TabsContent>
                 <TabsContent value="visual" className="mt-0 data-[state=inactive]:hidden lg:absolute lg:inset-0">
                   <div className="h-[clamp(420px,70vh,820px)] lg:h-full rounded-xl bg-ink/5 border border-ink/10 overflow-hidden">
-                    <VisualGraph />
+                    <VisualGraphPanel />
                   </div>
                 </TabsContent>
               </CardContent>
               <CardFooter className="justify-center gap-2 flex-shrink-0 pt-3 flex-row flex-wrap">
                 <Button
                   className="h-10"
-                  disabled={!generatedYaml || Boolean(generatedYamlError)}
+                  disabled={!hasGeneratedConfig}
                   onClick={() => handleDownload(configTab)}
                 >
                   <Download className="mr-2 h-4 w-4" />
@@ -325,7 +296,7 @@ export function HomeLayout({
                 <Button
                   className="h-10"
                   variant="outline"
-                  disabled={!generatedYaml || Boolean(generatedYamlError) || !authChecked}
+                  disabled={!hasGeneratedConfig || !authChecked}
                   onClick={() => subscription.handleGenerateSubscription(configTab)}
                 >
                   {user && subscription.isEditingExistingSubscription ? "保存订阅" : "生成订阅链接"}

@@ -5,12 +5,7 @@ import { readCsrfToken } from "@local/lib/session";
 
 export async function GET() {
   const [setupRequired, admin] = await Promise.all([isSetupRequired(), getCurrentAdmin()]);
-  const [subscriptionCount, templateCount] = admin
-    ? await Promise.all([
-        prisma.subscription.count({ where: { ownerId: admin.id } }),
-        prisma.localTemplate.count({ where: { ownerId: admin.id } }),
-      ])
-    : [0, 0];
+  const subscriptionCount = admin ? await prisma.subscription.count({ where: { ownerId: admin.id } }) : 0;
   const now = new Date().toISOString();
   const csrfToken = await readCsrfToken();
   return json({
@@ -37,12 +32,10 @@ export async function GET() {
           quota: {
             maxSubscriptions: 9999,
             maxNodesPerSubscription: 10000,
-            maxCustomTemplates: 9999,
             maxImportSourcesPerType: 9999,
             canUseSubscriptionLink: true,
           },
           subscriptionCount,
-          templateCount,
         }
       : null,
   });

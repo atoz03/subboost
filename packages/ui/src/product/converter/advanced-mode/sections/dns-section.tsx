@@ -1,6 +1,7 @@
 "use client";
 
 import { AlertTriangle, Globe } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { DEFAULT_SUBBOOST_CONFIG } from "@subboost/core/config/defaults";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { Textarea } from "@subboost/ui/components/ui/textarea";
@@ -14,7 +15,13 @@ export function DnsSection({
   isExpanded: boolean;
   onToggle: () => void;
 }) {
-  const { dnsYaml, generatedYamlError, setDnsYaml } = useConfigStore();
+  const { dnsYaml, generatedYamlError, setDnsYaml } = useConfigStore(
+    useShallow((state) => ({
+      dnsYaml: state.dnsYaml,
+      generatedYamlError: state.generatedYamlError,
+      setDnsYaml: state.setDnsYaml,
+    })),
+  );
 
   return (
     <div>
@@ -33,7 +40,7 @@ export function DnsSection({
         <div className="mt-2 pl-6">
           <Textarea
             value={dnsYaml}
-            onChange={(e) => setDnsYaml(e.target.value)}
+            onChange={(e) => setDnsYaml(e.target.value, { typing: true })}
             className="font-mono text-xs min-h-[400px] bg-ink/5 border-ink/10"
             placeholder={`# 基础配置
 mixed-port: ${DEFAULT_SUBBOOST_CONFIG.mixedPort}

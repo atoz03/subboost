@@ -100,15 +100,10 @@ function response(body: unknown, ok = true) {
   } as unknown as Response;
 }
 
-const latestRelease = { currentVersion: "1.0.0", latestVersion: "1.0.0", releaseUrl: null, hasUpdate: false };
-
 function settingsFetch(...settingsResponses: Response[]) {
   let settingsIndex = 0;
   return vi.fn(async (input: RequestInfo | URL) => {
     if (String(input) === "/api/users") return response({ users: [] });
-    // The update card on this page loads its own data and must not consume a queued settings response.
-    if (String(input) === "/api/settings/web-update") return response({ status: "idle" });
-    if (String(input) === "/api/releases/latest") return response(latestRelease);
     const next = settingsResponses[settingsIndex];
     settingsIndex += 1;
     return next;
@@ -183,26 +178,6 @@ describe("local source-import settings interactions", () => {
     expect(view.setters[12]).toHaveBeenLastCalledWith(false);
     expect(view.setters[14]).toHaveBeenCalledWith(null);
     expect(harness.userState.fetchUser).toHaveBeenCalledTimes(1);
-  });
-
-  it("shows the update card to a signed-in account and loads its status without a page reload", async () => {
-    harness.userState.user = {
-      username: "admin",
-      subscriptionCount: 0,
-      quota: { maxSubscriptions: 9 },
-    };
-    const fetchMock = settingsFetch(response({ allowUnsafeSubscriptionSources: false }));
-    vi.stubGlobal("fetch", fetchMock);
-
-    const view = renderSettings();
-    await flushPromises();
-
-    expect(view.html).toContain('id="system-update"');
-    expect(fetchMock).toHaveBeenCalledWith("/api/settings/web-update", expect.objectContaining({ cache: "no-store" }));
-    // The page owns states 0-14; the card's status, release and error states follow.
-    expect(view.setters[15]).toHaveBeenCalledWith("idle");
-    expect(view.setters[16]).toHaveBeenCalledWith(latestRelease);
-    expect(view.setters[17]).toHaveBeenLastCalledWith("");
   });
 
   it.each([
@@ -340,7 +315,6 @@ describe("local source-import settings interactions", () => {
       updatedAt: "2026-01-02T00:00:00.000Z",
       lastLoginAt: null,
       subscriptionCount: 2,
-      templateCount: 3,
     };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/users" && !init?.method) return response({ users: [userRow] });
@@ -363,7 +337,7 @@ describe("local source-import settings interactions", () => {
     });
     await flushPromises();
 
-    expect(view.html).toContain("2 个订阅 / 3 个模板记录");
+    expect(view.html).toContain("2 个订阅");
     expect(view.html).toContain("最近登录 -");
     expect(view.html).toContain("bob");
 

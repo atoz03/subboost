@@ -345,7 +345,17 @@ describe("useEditingSubscriptionLoader", () => {
             urls: [],
             nodes: [],
             config: {
-              customProxyGroups: [],
+              customProxyGroups: [
+                {
+                  id: "migrated-filtered-hk",
+                  name: "HK",
+                  emoji: "",
+                  description: "从旧版筛选代理组迁移",
+                  memberSource: "filtered-nodes",
+                  includeInGroupMembers: true,
+                  groupType: "select",
+                },
+              ],
               filteredProxyGroups: [
                 {
                   id: "fast",
@@ -368,12 +378,21 @@ describe("useEditingSubscriptionLoader", () => {
     useEditingSubscriptionLoader(options);
     await flushAsync();
 
+    // Neither the newly migrated group nor the one migrated by an earlier version has a description.
     expect(mocks.bag.storeState.customProxyGroups).toEqual([
+      {
+        id: "migrated-filtered-hk",
+        name: "HK",
+        emoji: "",
+        memberSource: "filtered-nodes",
+        includeInGroupMembers: true,
+        groupType: "select",
+        advanced: {},
+      },
       {
         id: "migrated-filtered-fast",
         name: "Fast",
         emoji: "F",
-        description: "从旧版筛选代理组迁移",
         memberSource: "filtered-nodes",
         includeInGroupMembers: true,
         groupType: "url-test",

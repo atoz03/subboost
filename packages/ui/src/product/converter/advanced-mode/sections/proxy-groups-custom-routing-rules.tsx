@@ -4,7 +4,8 @@ import * as React from "react";
 import { ProxyGroupsCustomRules } from "./proxy-groups-custom-rules";
 import { ProxyGroupsRulesLibrary } from "./proxy-groups-rules-library";
 
-export function ProxyGroupsCustomRoutingRules() {
+/** Memoized: the parent renders on every group edit, and these selects list every group again. */
+export const ProxyGroupsCustomRoutingRules = React.memo(function ProxyGroupsCustomRoutingRules() {
   return (
     <div className="space-y-1">
       <div className="flex min-h-7 items-center gap-2">
@@ -21,4 +22,4 @@ export function ProxyGroupsCustomRoutingRules() {
       </div>
     </div>
   );
-}
+});

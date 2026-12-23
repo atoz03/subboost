@@ -23,8 +23,8 @@ export function createSettingsActions(
   setAndGenerateConfig: SetAndGenerateConfig
 ): SettingsActions {
   return {
-    setDnsYaml: (yaml: string) => {
-      setAndGenerateConfig(() => ({ dnsYaml: yaml }));
+    setDnsYaml: (yaml, options) => {
+      setAndGenerateConfig(() => ({ dnsYaml: yaml }), options);
     },
 
     setMixedPort: (port: number) => {

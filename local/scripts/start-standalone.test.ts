@@ -8,6 +8,8 @@ type StartStandalone = {
   assertBuilt(serverPath: string, exit?: (code: number) => never): void;
   findStandaloneServer(root?: string): string;
   getStandaloneContext(root?: string): { appDirectoryName: string; appRoot: string; standaloneBase: string };
+  migrateDatabase(root?: string, run?: (file: string, args: string[], options: object) => void): void;
+  resolveDatabaseUrl(databaseUrl: string | undefined, root?: string): string;
   syncDirectory(source: string, target: string): void;
 };
 
@@ -56,6 +58,30 @@ describe("local standalone start helpers", () => {
 
     expect(() => standalone.assertBuilt("missing-server.js", exit)).toThrow("exit:1");
     expect(errorSpy).toHaveBeenCalledWith("[local] standalone build is missing. Run `npm run build` before `npm run start`.");
+  });
+
+  it("keeps a relative database outside the build output", () => {
+    const root = join(tmpdir(), "subboost-app");
+
+    expect(standalone.resolveDatabaseUrl(" file:./data/subboost.db ", root)).toBe(`file:${join(root, "data", "subboost.db")}`);
+    expect(standalone.resolveDatabaseUrl("file:/data/subboost.db", root)).toBe("file:/data/subboost.db");
+    // Prisma rejects this one with an explanation.
+    expect(standalone.resolveDatabaseUrl("postgresql://db.example/subboost", root)).toBe("postgresql://db.example/subboost");
+    for (const missing of [undefined, "  "]) {
+      expect(() => standalone.resolveDatabaseUrl(missing, root)).toThrow("DATABASE_URL is required");
+    }
+  });
+
+  it("applies pending migrations from the app directory", () => {
+    const run = vi.fn();
+
+    standalone.migrateDatabase("/srv/app", run);
+
+    expect(run).toHaveBeenCalledWith(
+      process.execPath,
+      [expect.stringMatching(/prisma[\\/]build[\\/]index\.js$/), "migrate", "deploy", "--schema", "prisma/schema.prisma"],
+      { cwd: "/srv/app", stdio: "inherit" }
+    );
   });
 
   it("syncs directories and ignores missing sources", () => {

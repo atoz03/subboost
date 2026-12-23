@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const ruleService = {
     searchRules: vi.fn(),
-    refreshRuleIndex: vi.fn(),
     getCnRuleCandidateDiscovery: vi.fn(),
   };
   let ruleCatalogOptions:
@@ -55,7 +54,6 @@ import { apiError, getStringField, json, readJsonBody } from "./http";
 import {
   getCnRuleCandidateDiscovery,
   localRuleCatalogService,
-  refreshRuleIndex,
   searchRules,
 } from "./rule-catalog";
 
@@ -121,9 +119,7 @@ describe("local lib helpers", () => {
 
     expect(getAppUrl()).toBe("http://127.0.0.1:3001");
     expect(isHttpsAppUrl()).toBe(false);
-    expect(requireEnv("DATABASE_URL")).toBe(
-      "postgresql://subboost_local_dev:subboost_local_dev_password@localhost:5432/subboost_local_dev?schema=public",
-    );
+    expect(requireEnv("DATABASE_URL")).toBe("file:./data/subboost-dev.db");
     expect(requireEnv("ENCRYPTION_KEY")).toBe("subboost-local-dev-encryption-key-0001");
     expect(requireEnv("JWT_SECRET")).toBe("subboost-local-dev-jwt-secret-00000001");
 
@@ -187,7 +183,6 @@ describe("local lib helpers", () => {
   it("exports the local rule catalog service methods", () => {
     expect(localRuleCatalogService).toBe(mocks.ruleService);
     expect(searchRules).toBe(mocks.ruleService.searchRules);
-    expect(refreshRuleIndex).toBe(mocks.ruleService.refreshRuleIndex);
     expect(getCnRuleCandidateDiscovery).toBe(mocks.ruleService.getCnRuleCandidateDiscovery);
     const options = mocks.getRuleCatalogOptions();
     if (!options) throw new Error("Expected local rule catalog options to be captured.");

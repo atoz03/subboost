@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { Button } from "@subboost/ui/components/ui/button";
 import { confirmDialog } from "@subboost/ui/components/ui/confirm-dialog";
@@ -83,11 +84,49 @@ export function ProxyGroupsCategories() {
     dialerProxyGroups = [],
     groupListeners = [],
     setGroupListener,
-    dnsYaml,
-    mixedPort,
-    listenerPorts = {},
-    generatedYaml,
-  } = useConfigStore();
+    policyContext,
+  } = useConfigStore(
+    useShallow((state) => ({
+      ruleProviderBaseUrl: state.ruleProviderBaseUrl,
+      nodes: state.nodes,
+      nodeNameFilter: state.nodeNameFilter,
+      testUrl: state.testUrl,
+      testInterval: state.testInterval,
+      cnIpNoResolve: state.cnIpNoResolve,
+      setCnIpNoResolve: state.setCnIpNoResolve,
+      experimentalCnUseCnRuleSet: state.experimentalCnUseCnRuleSet,
+      setExperimentalCnUseCnRuleSet: state.setExperimentalCnUseCnRuleSet,
+      enabledProxyGroups: state.enabledProxyGroups,
+      hiddenProxyGroups: state.hiddenProxyGroups,
+      toggleProxyGroup: state.toggleProxyGroup,
+      hideProxyGroup: state.hideProxyGroup,
+      restoreHiddenProxyGroup: state.restoreHiddenProxyGroup,
+      customRuleSets: state.customRuleSets,
+      builtinRuleEdits: state.builtinRuleEdits,
+      moduleRuleEditWarningAccepted: state.moduleRuleEditWarningAccepted,
+      customRules: state.customRules,
+      updateCustomRule: state.updateCustomRule,
+      removeCustomRule: state.removeCustomRule,
+      addModuleRules: state.addModuleRules,
+      removeModuleRule: state.removeModuleRule,
+      moveModuleRule: state.moveModuleRule,
+      restoreModuleRule: state.restoreModuleRule,
+      resetModuleRuleTarget: state.resetModuleRuleTarget,
+      acceptModuleRuleEditWarning: state.acceptModuleRuleEditWarning,
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      setProxyGroupNameOverride: state.setProxyGroupNameOverride,
+      clearProxyGroupNameOverride: state.clearProxyGroupNameOverride,
+      customProxyGroups: state.customProxyGroups,
+      proxyGroupAdvanced: state.proxyGroupAdvanced,
+      proxyGroupAdvancedModeEnabled: state.proxyGroupAdvancedModeEnabled,
+      setProxyGroupAdvancedModeEnabled: state.setProxyGroupAdvancedModeEnabled,
+      updateProxyGroupAdvanced: state.updateProxyGroupAdvanced,
+      dialerProxyGroups: state.dialerProxyGroups,
+      groupListeners: state.groupListeners,
+      setGroupListener: state.setGroupListener,
+      policyContext: getGeneratedPolicyTargetContext(state.generatedYaml),
+    })),
+  );
   const [expandedCategories, setExpandedCategories] = React.useState<
     Set<string>
   >(new Set(customProxyGroups.length > 0 ? [CUSTOM_CATEGORY_ID] : []));
@@ -96,7 +135,6 @@ export function ProxyGroupsCategories() {
     () => resolveNodeNameFilter(nodes, nodeNameFilter).effectiveNodes,
     [nodeNameFilter, nodes],
   );
-  const policyContext = React.useMemo(() => getGeneratedPolicyTargetContext(generatedYaml), [generatedYaml]);
   const literalTargetNames = React.useMemo(() => [...customProxyGroups.map((group) => group.name), ...(policyContext?.availablePolicyTargets || [])], [customProxyGroups, policyContext]);
   const [editingModuleId, setEditingModuleId] = React.useState<string | null>(
     null,
@@ -106,10 +144,6 @@ export function ProxyGroupsCategories() {
     Set<string>
   >(new Set());
   const [settingsModuleId, setSettingsModuleId] = React.useState<string | null>(null);
-  const listenerConflictState = React.useMemo(
-    () => ({ dnsYaml, mixedPort, listenerPorts, groupListeners }),
-    [dnsYaml, mixedPort, listenerPorts, groupListeners]
-  );
   React.useEffect(() => {
     if (didApplyCustomCategoryDefault.current || customProxyGroups.length === 0) return;
     didApplyCustomCategoryDefault.current = true;
@@ -576,7 +610,7 @@ export function ProxyGroupsCategories() {
                                 <ProxyGroupAdvancedPanel
                                   target={{ kind: "module", id: module.id, name: display.full }}
                                   advanced={advancedConfig}
-                                  onChange={(patch) => updateProxyGroupAdvanced(module.id, patch)}
+                                  onChange={(patch, options) => updateProxyGroupAdvanced(module.id, patch, options)}
                                   rulesCount={rulesCount}
                                   rulesContent={rulesContent}
                                 />
@@ -617,7 +651,6 @@ export function ProxyGroupsCategories() {
             testUrl={advancedConfig.testUrl}
             listenerTarget={target}
             listenerBinding={findGroupListenerBinding(groupListeners, target)}
-            conflictState={listenerConflictState}
             onSave={({ groupType, strategy, listener, testUrl }) => {
               updateProxyGroupAdvanced(settingsModule.id, {
                 testUrl,

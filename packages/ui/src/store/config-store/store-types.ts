@@ -1,4 +1,4 @@
-import type { ConfigActions, ConfigState } from "./definitions";
+import type { ConfigActions, ConfigEditOptions, ConfigState } from "./definitions";
 
 export type StoreState = ConfigState & ConfigActions;
 export type SetState = (
@@ -9,6 +9,7 @@ export type SetState = (
 ) => void;
 export type GetState = () => StoreState;
 export type SetAndGenerateConfig = (
-  updater: (state: StoreState) => Partial<StoreState> | StoreState
+  updater: (state: StoreState) => Partial<StoreState> | StoreState,
+  options?: ConfigEditOptions
 ) => void;
 

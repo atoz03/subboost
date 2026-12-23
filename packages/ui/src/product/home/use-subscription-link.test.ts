@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useUIStore } from "@subboost/ui/store/ui-store";
 import { useSubscriptionLink } from "./use-subscription-link";
-import { makeAdapter, makeOptions, response } from "./use-subscription-link.test-helpers";
+import { makeAdapter, makeConfigState, makeOptions, response } from "./use-subscription-link.test-helpers";
 
 const mocks = vi.hoisted(() => {
   const bag: {
@@ -107,13 +107,12 @@ describe("useSubscriptionLink", () => {
     vi.clearAllMocks();
     resetHookState();
     useUIStore.setState({ savedDraftSignature: null });
-    mocks.bag.storeState = {
+    mocks.bag.storeState = makeConfigState({
       proxyGroupAdvanced: { auto: { includeRegex: "Fast" } },
       proxyGroupAdvancedModeEnabled: true,
       proxyGroupOrder: ["select", "auto"],
-      nodeNameFilter: { enabled: false, excludeRegexes: [] },
       groupListeners: [{ id: "gl-1", target: { kind: "module", id: "auto" }, port: 7891 }],
-    };
+    });
     originalWindow = globalThis.window;
     originalNavigator = globalThis.navigator;
     Object.defineProperty(globalThis, "window", {
@@ -147,7 +146,8 @@ describe("useSubscriptionLink", () => {
     });
 
     resetHookState();
-    useRenderedHook({ generatedYaml: "" }).handleGenerateSubscription("advanced");
+    mocks.bag.storeState.generatedYaml = "";
+    useRenderedHook().handleGenerateSubscription("advanced");
     expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "请先生成配置后再生成订阅链接" }));
     expect(mocks.bag.interactions.subscriptionLinkIntent).toHaveBeenCalledWith({
       mode: "advanced",
@@ -242,6 +242,25 @@ describe("useSubscriptionLink", () => {
     const rejectedAdapter = makeAdapter({ acceptSaveRequirement: vi.fn(async () => { throw error; }) });
     await useRenderedHook({ subscriptionAdapter: rejectedAdapter }).handleAcceptSaveRequirement();
     expect(console.error).toHaveBeenCalledWith("Accept save requirement error:", error);
+  });
+
+  it("checks and saves the config as it is at that moment, not as last previewed", async () => {
+    // Typing leaves the preview behind for a moment; the click must not act on the old text.
+    mocks.bag.storeState.generateConfig = vi.fn(() => "");
+    useRenderedHook().handleGenerateSubscription("quick");
+    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "请先生成配置后再生成订阅链接" }));
+
+    resetHookState();
+    const adapter = makeAdapter();
+    let hook = useRenderedHook({ subscriptionAdapter: adapter });
+    hook.setSubscriptionName("Latest");
+    hook = useRenderedHook({ subscriptionAdapter: adapter });
+    // Changed after the last render of the hook.
+    mocks.bag.storeState = { ...mocks.bag.storeState, dnsYaml: "dns: { enable: true }", testInterval: 900 };
+    await hook.handleCreateSubscription();
+
+    const payload = (adapter.saveSubscription as any).mock.calls[0][0].payload;
+    expect(payload.config).toMatchObject({ dnsYaml: "dns: { enable: true }", testInterval: 900 });
   });
 
   it("saves a normalized subscription payload and tracks success", async () => {
@@ -362,9 +381,10 @@ describe("useSubscriptionLink", () => {
         content: "   ",
       },
     ];
-    let hook = useRenderedHook({ subscriptionAdapter: adapter, storeSources, nodes: [] });
+    Object.assign(mocks.bag.storeState, { sources: storeSources, nodes: [] });
+    let hook = useRenderedHook({ subscriptionAdapter: adapter });
     hook.setSubscriptionName("Sub");
-    hook = useRenderedHook({ subscriptionAdapter: adapter, storeSources, nodes: [] });
+    hook = useRenderedHook({ subscriptionAdapter: adapter });
 
     await hook.handleCreateSubscription();
 
@@ -447,9 +467,10 @@ describe("useSubscriptionLink", () => {
         _sourceIds: ["source-2"],
       },
     ];
-    let hook = useRenderedHook({ subscriptionAdapter: adapter, storeSources, nodes });
+    Object.assign(mocks.bag.storeState, { sources: storeSources, nodes });
+    let hook = useRenderedHook({ subscriptionAdapter: adapter });
     hook.setSubscriptionName("Multi Source");
-    hook = useRenderedHook({ subscriptionAdapter: adapter, storeSources, nodes });
+    hook = useRenderedHook({ subscriptionAdapter: adapter });
 
     await hook.handleCreateSubscription();
 
@@ -506,13 +527,15 @@ describe("useSubscriptionLink", () => {
     );
 
     resetHookState();
-    let hook = useRenderedHook({ generatedYaml: "", subscriptionAdapter: adapter });
+    mocks.bag.storeState.generatedYaml = "";
+    let hook = useRenderedHook({ subscriptionAdapter: adapter });
     hook.setSubscriptionName("Sub");
-    hook = useRenderedHook({ generatedYaml: "", subscriptionAdapter: adapter });
+    hook = useRenderedHook({ subscriptionAdapter: adapter });
     await hook.handleCreateSubscription();
     expect(mocks.bag.interactions.subscriptionLinkSaved).toHaveBeenCalledWith(
       expect.objectContaining({ result: "noInput" })
     );
+    mocks.bag.storeState.generatedYaml = "proxies: []";
 
     resetHookState();
     hook = useRenderedHook({ subscriptionAdapter: adapter });

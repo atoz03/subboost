@@ -31,6 +31,8 @@ import { normalizeLocalAutoUpdateIntervalSeconds } from "./auto-update-policy";
 
 export const MAX_NODES_PER_SUBSCRIPTION = 10000;
 export const CACHE_TTL_SECONDS = 3600;
+const YAML_CACHE_MAX_ENTRIES = 64;
+const ACCESS_TIME_WRITE_INTERVAL_MS = 60_000;
 
 export type SubscriptionRow = {
   id: string;
@@ -469,9 +471,25 @@ export async function refreshSubscription(ownerId: string, id: string) {
   };
 }
 
-export async function generateSubscriptionYaml(token: string): Promise<GeneratedSubscriptionYaml | null> {
-  const row = await prisma.subscription.findUnique({ where: { token }, include: { autoUpdateState: true } });
-  if (!row) return null;
+type SubscriptionYamlContent = Pick<GeneratedSubscriptionYaml, "yaml" | "subscriptionInfo">;
+
+// Every change to a subscription moves its updatedAt, so a key is never reused for other content.
+// The map keeps the least recently used entry first.
+const yamlCache = new Map<string, SubscriptionYamlContent>();
+
+export function clearSubscriptionYamlCacheForTests(): void {
+  yamlCache.clear();
+}
+
+function buildSubscriptionYamlContent(row: SubscriptionRow): SubscriptionYamlContent | null {
+  const cacheKey = `${row.id}:${row.updatedAt.getTime()}`;
+  const cached = yamlCache.get(cacheKey);
+  if (cached) {
+    yamlCache.delete(cacheKey);
+    yamlCache.set(cacheKey, cached);
+    return cached;
+  }
+
   const secrets = readSubscriptionSecrets(row);
   const { testUrl, testInterval } = getEffectiveTestOptions(secrets.config);
   const proxyProviders = buildProxyProvidersFromConfig(secrets.config, { testUrl, testInterval });
@@ -482,11 +500,36 @@ export async function generateSubscriptionYaml(token: string): Promise<Generated
       proxyProviders,
     })
   );
-  await prisma.subscription.update({ where: { id: row.id }, data: { lastAccessedAt: new Date() } });
+  const content = { yaml, subscriptionInfo: secrets.subscriptionInfo };
+
+  for (const key of yamlCache.keys()) {
+    if (key.startsWith(`${row.id}:`)) yamlCache.delete(key);
+  }
+  if (yamlCache.size >= YAML_CACHE_MAX_ENTRIES) yamlCache.delete(yamlCache.keys().next().value!);
+  yamlCache.set(cacheKey, content);
+  return content;
+}
+
+async function recordSubscriptionAccess(row: SubscriptionRow): Promise<void> {
+  const now = new Date();
+  if (row.lastAccessedAt && now.getTime() - row.lastAccessedAt.getTime() < ACCESS_TIME_WRITE_INTERVAL_MS) return;
+  // Keep updatedAt: it identifies the content for the cache above and for refresh conflict checks.
+  // Matching on it as well avoids putting an old value back after a concurrent save.
+  await prisma.subscription.updateMany({
+    where: { id: row.id, updatedAt: row.updatedAt },
+    data: { lastAccessedAt: now, updatedAt: row.updatedAt },
+  });
+}
+
+export async function generateSubscriptionYaml(token: string): Promise<GeneratedSubscriptionYaml | null> {
+  const row = await prisma.subscription.findUnique({ where: { token } });
+  if (!row) return null;
+  const content = buildSubscriptionYamlContent(row);
+  if (!content) return null;
+  await recordSubscriptionAccess(row);
   return {
-    yaml,
+    ...content,
     name: row.name,
-    subscriptionInfo: secrets.subscriptionInfo,
     cacheExpirySeconds: CACHE_TTL_SECONDS,
     autoUpdateIntervalSeconds: row.autoUpdateInterval,
     isAdmin: true,

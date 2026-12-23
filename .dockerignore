@@ -7,7 +7,8 @@ coverage
 .env
 .env.*
 **/*.db
-data/
+**/*.db-*
+**/data/
 local/src/generated/
 .git
 .github

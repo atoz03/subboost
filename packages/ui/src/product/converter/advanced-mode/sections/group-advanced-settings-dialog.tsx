@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@subboost/ui/components/ui/button";
 import {
   Dialog,
@@ -45,7 +46,6 @@ interface GroupAdvancedSettingsDialogProps {
   strategy?: LoadBalanceStrategy;
   listenerTarget: GroupListenerTarget;
   listenerBinding?: GroupListenerBinding;
-  conflictState: GroupListenerConflictState;
   onSave: (value: GroupAdvancedSettingsValue) => void;
 }
 
@@ -62,7 +62,6 @@ export function GroupAdvancedSettingsDialog({
   testUrl,
   listenerTarget,
   listenerBinding,
-  conflictState,
   onSave,
 }: GroupAdvancedSettingsDialogProps) {
   // The draft is rebuilt on every open, so an open dialog may hold edits not yet applied.
@@ -76,6 +75,14 @@ export function GroupAdvancedSettingsDialog({
   const [allowLan, setAllowLan] = React.useState(false);
   const [draftTestUrl, setDraftTestUrl] = React.useState(testUrl ?? "");
   const sharedHealthChecks = useConfigStore((state) => state.sharedHealthChecks);
+  const conflictState = useConfigStore(
+    useShallow((state): GroupListenerConflictState => ({
+      dnsYaml: state.dnsYaml,
+      mixedPort: state.mixedPort,
+      listenerPorts: state.listenerPorts,
+      groupListeners: state.groupListeners,
+    })),
+  );
   const [draftSharedHealthChecks, setDraftSharedHealthChecks] = React.useState(sharedHealthChecks);
 
   // 每次打开时从当前配置重建草稿，丢弃上次未保存的修改

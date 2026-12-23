@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  createProxyGroupMemberResolver,
   normalizeProxyGroupAdvancedConfig,
   normalizeProxyGroupMemberRef,
   resolveProxyGroupMembers,
@@ -424,5 +425,28 @@ describe("resolveProxyGroupMembers", () => {
       "reject:REJECT",
     ]);
     expect(result.excluded.map((member) => member.key)).toEqual(["direct:DIRECT"]);
+  });
+
+  it("resolves several groups against the same lookups without mixing them", () => {
+    const resolve = createProxyGroupMemberResolver({
+      availableProxyNames: ["DIRECT", "Auto", "Node A", "Node B"],
+      nodes: [node("Node A"), node("Node B")],
+      moduleNames: { auto: "Auto" },
+    });
+
+    const filtered = resolve({
+      defaultProxyNames: ["Node A"],
+      advanced: { extraMembers: [{ kind: "module", id: "auto" }], excludeRegex: "Node A" },
+      self: { kind: "custom", id: "filtered", name: "Filtered" },
+    });
+    const auto = resolve({
+      defaultProxyNames: ["Auto", "Node A"],
+      self: { kind: "module", id: "auto", name: "Auto" },
+    });
+
+    expect(filtered.proxyNames).toEqual(["Auto"]);
+    expect(filtered.excluded.map((member) => member.name)).toEqual(["DIRECT", "Node A", "Node B"]);
+    expect(auto.proxyNames).toEqual(["Node A"]);
+    expect(auto.excluded.map((member) => member.name)).toEqual(["DIRECT", "Node B"]);
   });
 });

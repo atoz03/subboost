@@ -14,6 +14,9 @@ const LEGACY_GROUP_TYPES = new Set([
   "reject-first",
 ]);
 
+// Earlier versions stored this notice as the description, where it replaces the default group label.
+const LEGACY_MIGRATION_DESCRIPTION = "从旧版筛选代理组迁移";
+
 function isRecord(value: unknown): value is MutableRecord {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
@@ -152,7 +155,23 @@ function hasLegacyCustomProxyGroupRules(value: unknown): boolean {
   return Array.isArray(value) && value.some((group) => isRecord(group) && Array.isArray(group.rules));
 }
 
-export function migrateFilteredProxyGroupsConfig<T>(config: T): T {
+function hasLegacyDescription(group: unknown): group is MutableRecord {
+  return isRecord(group) && stringValue(group.description) === LEGACY_MIGRATION_DESCRIPTION;
+}
+
+function clearLegacyDescriptions<T>(config: T): T {
+  if (!isRecord(config) || !Array.isArray(config.customProxyGroups)) return config;
+  if (!config.customProxyGroups.some(hasLegacyDescription)) return config;
+  return {
+    ...config,
+    customProxyGroups: config.customProxyGroups.map((group) =>
+      hasLegacyDescription(group) ? { ...group, description: "" } : group
+    ),
+  };
+}
+
+export function migrateFilteredProxyGroupsConfig<T>(savedConfig: T): T {
+  const config = clearLegacyDescriptions(savedConfig);
   if (
     !isRecord(config) ||
     (!Array.isArray(config.filteredProxyGroups) &&
@@ -227,7 +246,6 @@ export function migrateFilteredProxyGroupsConfig<T>(config: T): T {
       name: nextName,
       emoji: stringValue(rawGroup.emoji),
       ...(rawGroup.enabled === false ? { enabled: false } : {}),
-      description: "从旧版筛选代理组迁移",
       memberSource: "filtered-nodes",
       includeInGroupMembers: true,
       groupType,

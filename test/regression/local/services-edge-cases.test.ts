@@ -1,18 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  buildDefaultSubBoostTemplateConfig: vi.fn(),
   buildSubscriptionCacheExpiry: vi.fn(),
   buildSubscriptionFetchCallbacks: vi.fn(),
-  builtinIdToType: vi.fn(),
   createCronUpdateAccumulator: vi.fn(),
-  decryptJsonObject: vi.fn(),
   encryptJson: vi.fn(),
   extractHostsFromSubscriptionUrls: vi.fn(),
   finalizeCronUpdateSummary: vi.fn(),
-  getBuiltinTemplateId: vi.fn(),
-  getBuiltinTemplateSummaryMetadata: vi.fn(),
-  getTemplateList: vi.fn(),
   prepareRefreshCacheResult: vi.fn(),
   readSubscriptionSecrets: vi.fn(),
   refreshNodeSnapshot: vi.fn(),
@@ -23,15 +17,8 @@ const mocks = vi.hoisted(() => ({
   resolveSubscriptionAutoUpdateState: vi.fn(),
   applyCronUpdateOutcome: vi.fn(),
   recordCronUpdateSkipped: vi.fn(),
-  validateSubBoostTemplateConfig: vi.fn(),
   prisma: {
     $transaction: vi.fn(),
-    localTemplate: {
-      create: vi.fn(),
-      delete: vi.fn(),
-      findFirst: vi.fn(),
-      findMany: vi.fn(),
-    },
     subscription: {
       findMany: vi.fn(),
       updateMany: vi.fn(),
@@ -42,20 +29,7 @@ const mocks = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@subboost/core/config/defaults", () => ({
-  buildDefaultSubBoostTemplateConfig: mocks.buildDefaultSubBoostTemplateConfig,
-}));
-vi.mock("@subboost/core/templates/builtin", () => ({
-  builtinIdToType: mocks.builtinIdToType,
-  getBuiltinTemplateId: mocks.getBuiltinTemplateId,
-  getBuiltinTemplateSummaryMetadata: mocks.getBuiltinTemplateSummaryMetadata,
-}));
-vi.mock("@subboost/core/templates", () => ({ getTemplateList: mocks.getTemplateList }));
-vi.mock("@subboost/core/templates/config-template", () => ({
-  validateSubBoostTemplateConfig: mocks.validateSubBoostTemplateConfig,
-}));
 vi.mock("../../../local/src/lib/crypto", () => ({
-  decryptJsonObject: mocks.decryptJsonObject,
   encryptJson: mocks.encryptJson,
 }));
 vi.mock("../../../local/src/lib/prisma", () => ({ prisma: mocks.prisma }));
@@ -80,27 +54,9 @@ vi.mock("@subboost/server-core/subscription", () => ({
   resolveSubscriptionAutoUpdateState: mocks.resolveSubscriptionAutoUpdateState,
 }));
 
-import {
-  createTemplate,
-  getTemplateDetail,
-  listTemplates,
-} from "../../../local/src/lib/template-service";
 import { runLocalSubscriptionAutoUpdateCron } from "../../../local/src/lib/auto-update-service";
 
 const now = new Date("2026-06-14T00:00:00.000Z");
-
-function localTemplateRow(overrides: Record<string, unknown> = {}) {
-  return {
-    id: "local-1",
-    ownerId: "owner-1",
-    name: "Local Template",
-    description: null,
-    encryptedConfig: "encrypted",
-    createdAt: new Date("2026-01-01T00:00:00.000Z"),
-    updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-    ...overrides,
-  };
-}
 
 function subscription(overrides: Record<string, unknown> = {}) {
   return {
@@ -124,23 +80,7 @@ describe("public local services remaining branch coverage", () => {
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
 
-    mocks.getTemplateList.mockReturnValue([
-      { id: "minimal", name: "Minimal", description: "small", groupCount: 1, ruleCount: 2 },
-    ]);
-    mocks.getBuiltinTemplateId.mockImplementation((id: string) => `builtin-${id}`);
-    mocks.getBuiltinTemplateSummaryMetadata.mockReturnValue({
-      downloads: 0,
-      engagementCount: 0,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      tags: ["官方"],
-      isOfficial: true,
-      isPublic: true,
-    });
-    mocks.builtinIdToType.mockImplementation((id: string) => (id === "builtin-ghost" ? "ghost" : null));
-    mocks.buildDefaultSubBoostTemplateConfig.mockImplementation((type: string) => ({ template: type }));
-    mocks.decryptJsonObject.mockReturnValue({ enabledProxyGroups: "bad", ruleOrder: "bad" });
     mocks.encryptJson.mockImplementation((value) => ({ encrypted: value }));
-    mocks.validateSubBoostTemplateConfig.mockReturnValue({ ok: true, config: { template: "minimal" } });
 
     mocks.createCronUpdateAccumulator.mockImplementation((total: number) => ({ total, outcomes: [], skipped: 0 }));
     mocks.recordCronUpdateSkipped.mockImplementation((acc) => {
@@ -183,41 +123,6 @@ describe("public local services remaining branch coverage", () => {
       outcome: { kind: "failed", subscriptionId: "sub-1" },
     });
     mocks.buildSubscriptionCacheExpiry.mockReturnValue(new Date("2026-06-15T00:00:00.000Z"));
-  });
-
-  it("lists all built-in templates when ids are empty and falls back for missing builtin summaries", async () => {
-    await expect(listTemplates(null, "default")).resolves.toEqual([
-      expect.objectContaining({ id: "builtin-minimal", name: "Minimal" }),
-    ]);
-
-    await expect(getTemplateDetail(null, "builtin-ghost")).resolves.toEqual({
-      id: "builtin-ghost",
-      name: "ghost",
-      description: "",
-      kind: "config",
-      config: { template: "ghost" },
-    });
-  });
-
-  it("formats local templates with blank descriptions and non-array counts", async () => {
-    mocks.prisma.localTemplate.findMany.mockResolvedValueOnce([localTemplateRow()]);
-
-    await expect(listTemplates("owner-1", "my")).resolves.toEqual([
-      expect.objectContaining({
-        description: "",
-        proxyGroupCount: null,
-        ruleCount: null,
-      }),
-    ]);
-    expect(mocks.prisma.localTemplate.findMany).toHaveBeenCalledWith({
-      where: { ownerId: "owner-1" },
-      orderBy: { updatedAt: "desc" },
-    });
-  });
-
-  it("rejects overlong template names before validation", async () => {
-    await expect(createTemplate("owner-1", { name: "x".repeat(101), config: {} })).rejects.toThrow("Invalid name.");
-    expect(mocks.validateSubBoostTemplateConfig).not.toHaveBeenCalled();
   });
 
   it("persists successful local auto-refresh while disabling future auto updates", async () => {

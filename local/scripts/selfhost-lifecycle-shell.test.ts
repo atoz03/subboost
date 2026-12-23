@@ -1,149 +1,125 @@
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { load } from "js-yaml";
 import { describe, expect, it } from "vitest";
-
-const publicRoot = path.resolve(__dirname, "../..");
-const externalDatabaseUrl = "postgresql://subboost:password@db.example:5432/subboost";
+import { FAKE_DOCKER, publicRoot, readItems, writeDatabaseLikeStoppedApp } from "./selfhost-shell.test-helpers";
 
 function shellTimeout(defaultMs: number): number {
   return process.platform === "win32" ? 120_000 : defaultMs;
 }
 
-function runRollbackScenario(restoreFails: boolean, webUpdate = false, externalDatabase = false) {
-  const script = `
-    set -Eeuo pipefail
-    home="$(mktemp -d)"
-    trap 'rm -rf "$home"' EXIT
-    export TMPDIR="$home"
-    mkdir -p "$home/release" "$home/bin"
-    cat > "$home/release/release.json" <<'JSON'
-{"image":"new-image","composeUrl":"compose.yml","managerUrl":"manager"}
-JSON
-    printf 'services:\n  app: {}\n  ${externalDatabase ? "" : "db: {}\n  "}cron: {}\n' > "$home/release/compose.yml"
-    printf '#!/usr/bin/env bash\nexit 0\n' > "$home/release/manager"
-    cat > "$home/.env" <<ENV
-SUBBOOST_RELEASE_URL=file://$home/release/release.json
-SUBBOOST_IMAGE=old-image
-POSTGRES_DB=subboost
-POSTGRES_USER=subboost
-POSTGRES_PASSWORD=password
-DATABASE_URL=${externalDatabase ? externalDatabaseUrl : "postgresql://subboost:password@db:5432/subboost?schema=public"}
-ENCRYPTION_KEY=key
-JWT_SECRET=jwt
-CRON_SECRET=cron
-APP_URL=http://127.0.0.1:31000
-SUBBOOST_PORT=31000
-ENV
-    : > "$home/docker-compose.yml"
-    ${webUpdate ? ': > "$home/docker-compose.web-update.yml"; export SUBBOOST_WEB_UPDATE=1' : ""}
-    export SUBBOOST_SCRIPT_SOURCE_ONLY=1
-    export SUBBOOST_HOME="$home"
-    export SUBBOOST_BIN="$home/bin/subboost"
-    export SUBBOOST_DOCTOR_HEALTH_ATTEMPTS=1
-    export SUBBOOST_DOCTOR_HEALTH_INTERVAL_SECONDS=0
-    source local/scripts/subboost.sh
-    ${webUpdate ? 'WEB_UPDATE_LOCK="$home/lock"; : > "$WEB_UPDATE_LOCK"; flock() { [ "$*" = "-n 9" ]; }' : ""}
-    sudo_do() { "$@"; }
-    read_env_file() { cat "$ENV_FILE"; }
-    log="$home/docker.log"
-    state="$home/state"
-    : > "$log"
-    printf 'old\n' > "$state"
-    docker() {
-      printf '%s\n' "$*" >> "$log"
-      if [ "$1" = "compose" ]; then
-        case "$*" in
-          *" config --services") printf 'app\n${externalDatabase ? "" : "db\n"}cron\n'; return 0 ;;
-          *" config --format json") printf '{"services":{"app":{"ports":[{"target":3000,"published":"31000","protocol":"tcp"}]}}}\n'; return 0 ;;
-          *" config") return 0 ;;
-          *" ps -q app") printf 'app-id\n'; return 0 ;;
-          *"pg_dump -Fc"*) printf 'custom-dump'; return 0 ;;
-          *"pg_restore --list"*) cat >/dev/null; return 0 ;;
-          *"pg_restore --clean"*) cat >/dev/null; [ "${restoreFails ? "1" : "0"}" = "0" ]; return $? ;;
-          *"candidate-compose.yml"*" up -d --no-deps app") printf 'candidate\n' > "$state"; return 0 ;;
-          *"old-compose.yml"*" up -d app") printf 'old\n' > "$state"; return 0 ;;
-        esac
-        return 0
-      fi
-      if [ "$1" = "inspect" ]; then printf 'sha256:old-image\n'; return 0; fi
-      return 0
-    }
-    pg_dump() { printf 'host pg_dump %s\n' "$*" >> "$log"; printf 'custom-dump'; }
-    pg_restore() {
-      printf 'host pg_restore %s\n' "$*" >> "$log"
-      if [ "$*" = "--list" ]; then cat >/dev/null; else [ "${restoreFails ? "1" : "0"}" = "0" ]; fi
-    }
-    curl() { [ "$(cat "$state")" = "old" ]; }
-    set +e
-    output="$(update_cmd 2>&1)"
-    status=$?
-    set -e
-    printf 'status=%s\n%s\n' "$status" "$output"
-    cat "$log"
-    [ "$status" -ne 0 ]
-  `;
-  return spawnSync("bash", ["-lc", "exec \"$BASH\" -s"], {
-    cwd: publicRoot,
-    encoding: "utf8",
-    input: script,
-    timeout: shellTimeout(30_000),
-    env: { ...process.env, LC_ALL: "C.UTF-8" },
-  });
+function runUpdateScenario(options: { databaseUrl?: string; restoreFails?: boolean } = {}) {
+  const home = mkdtempSync(path.join(tmpdir(), "subboost-update-"));
+  try {
+    const database = path.join(home, "subboost.db");
+    const dockerLog = path.join(home, "docker.log");
+    writeDatabaseLikeStoppedApp(database, ["before the update"]);
+    mkdirSync(path.join(home, "release"));
+    writeFileSync(dockerLog, "");
+    writeFileSync(path.join(home, "docker-compose.yml"), "");
+    writeFileSync(path.join(home, "release", "compose.yml"), "services:\n  app: {}\n  cron: {}\n");
+    writeFileSync(path.join(home, "release", "manager"), "#!/usr/bin/env bash\nexit 0\n");
+    writeFileSync(
+      path.join(home, "release", "release.json"),
+      JSON.stringify({ image: "new-image", composeUrl: "compose.yml", managerUrl: "manager" }),
+    );
+    writeFileSync(
+      path.join(home, ".env"),
+      [
+        `SUBBOOST_RELEASE_URL=file://${home}/release/release.json`,
+        "SUBBOOST_IMAGE=old-image",
+        `DATABASE_URL=${options.databaseUrl ?? "file:/data/subboost.db"}`,
+        "ENCRYPTION_KEY=key",
+        "JWT_SECRET=jwt",
+        "CRON_SECRET=cron",
+        "APP_URL=http://127.0.0.1:31000",
+        "SUBBOOST_PORT=31000",
+        "",
+      ].join("\n"),
+    );
+    const result = spawnSync("bash", ["-lc", "exec \"$BASH\" -s"], {
+      cwd: publicRoot,
+      encoding: "utf8",
+      input: `
+        set -Eeuo pipefail
+        source local/scripts/subboost.sh
+        sudo_do() { "$@"; }
+        ${FAKE_DOCKER}
+        docker_hook() {
+          case "$1" in
+            *"/candidate-compose.yml up -d --no-deps app")
+              # The candidate migrates the database, but never becomes healthy.
+              : > "$SUBBOOST_HOME/candidate-running"
+              (cd '${path.join(publicRoot, "local")}' && '${process.execPath}' -e '
+                const db = new (require("better-sqlite3"))(process.env.APP_DATABASE);
+                db.exec("ALTER TABLE item ADD COLUMN candidate TEXT");
+                db.prepare("INSERT INTO item (name) VALUES (?)").run("written by the candidate");
+              ') ;;
+            *"/old-compose.yml up -d app") rm -f "$SUBBOOST_HOME/candidate-running" ;;
+            *" app database-restore") ${options.restoreFails ? "return 1" : ":"} ;;
+          esac
+        }
+        curl() { [ ! -e "$SUBBOOST_HOME/candidate-running" ]; }
+        update_cmd
+      `,
+      timeout: shellTimeout(30_000),
+      env: {
+        ...process.env,
+        APP_DATABASE: database,
+        DOCKER_LOG: dockerLog,
+        LC_ALL: "C.UTF-8",
+        SUBBOOST_BIN: path.join(home, "subboost"),
+        SUBBOOST_DOCTOR_HEALTH_ATTEMPTS: "1",
+        SUBBOOST_DOCTOR_HEALTH_INTERVAL_SECONDS: "0",
+        SUBBOOST_HOME: home,
+        SUBBOOST_SCRIPT_SOURCE_ONLY: "1",
+        TMPDIR: home,
+      },
+    });
+    const backups = readdirSync(home).includes("backups") ? readdirSync(path.join(home, "backups")) : [];
+    return {
+      ...result,
+      backups: backups.map((name) => ({ name, items: readItems(path.join(home, "backups", name)) })),
+      docker: readFileSync(dockerLog, "utf8"),
+      items: readItems(database),
+    };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }
 
 describe("self-host update rollback lifecycle", () => {
-  it("restores the verified dump and old image after candidate health failure", () => {
-    const result = runRollbackScenario(false);
-    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+  it("restores the previous database and image after candidate health failure", () => {
+    const result = runUpdateScenario();
+    expect(result.status, result.error?.message ?? result.stderr).toBe(1);
     expect(result.stdout).toContain("Candidate update failed: candidate health check failed");
-    expect(result.stdout).toContain("pg_restore --clean --if-exists --exit-on-error");
-    expect(result.stdout).toContain("tag subboost-rollback:update-");
-    expect(result.stdout).toContain("old-image");
     expect(result.stdout).toContain("Previous version restored successfully.");
+    expect(result.items).toEqual(["before the update"]);
+    expect(result.backups).toEqual([
+      { name: expect.stringMatching(/^update-rollback-\w+\.db$/), items: ["before the update"] },
+    ]);
+    expect(result.docker).toMatch(/^tag subboost-rollback:update-\d+ old-image$/m);
+    expect(result.docker).toMatch(/\/old-compose\.yml run --rm --no-deps -T app database-restore\n.*\/old-compose\.yml up -d app$/m);
   }, shellTimeout(20_000));
 
-  it("keeps writers stopped and preserves the dump when database restore fails", () => {
-    const result = runRollbackScenario(true);
-    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+  it("keeps writers stopped and preserves the backup when the database restore fails", () => {
+    const result = runUpdateScenario({ restoreFails: true });
+    expect(result.status, result.error?.message ?? result.stderr).toBe(1);
     expect(result.stdout).toContain("Automatic rollback stopped: database restore failed");
-    expect(result.stdout).toContain("Keep app and cron stopped");
-    expect(result.stdout).toMatch(/old-compose\.yml.* stop cron app/);
-    expect(result.stdout).not.toMatch(/old-compose\.yml.* up -d app/);
+    expect(result.stdout).toMatch(/Keep app and cron stopped\. Fix the cause, then run: subboost restore \S+\/backups\/update-rollback-\w+\.db/);
+    expect(result.backups.map(({ items }) => items)).toEqual([["before the update"]]);
+    expect(result.docker).toMatch(/\/old-compose\.yml stop cron app$/m);
+    expect(result.docker).not.toMatch(/\/old-compose\.yml up -d app/);
   }, shellTimeout(20_000));
 
-  it("keeps the optional web update mounts during candidate startup and rollback", () => {
-    const result = runRollbackScenario(false, true);
-    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
-    expect(result.stdout).toMatch(/candidate-compose\.yml.*docker-compose\.web-update\.yml.*up -d --no-deps app/);
-    expect(result.stdout).toMatch(/old-compose\.yml.*docker-compose\.web-update\.yml.*up -d app/);
-    expect(result.stdout).toContain("Previous version restored successfully.");
-  }, shellTimeout(20_000));
-
-  it.each([false, true])("rolls back an external database with the host tools (web update: %s)", (webUpdate) => {
-    const result = runRollbackScenario(false, webUpdate, true);
-    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
-    expect(result.stdout).toContain("Candidate update failed: candidate health check failed");
-    expect(result.stdout).toContain(`host pg_dump -Fc --dbname=${externalDatabaseUrl}\n`);
-    const restored = result.stdout.match(
-      /^host pg_restore --clean --if-exists --exit-on-error --no-owner --no-privileges --dbname=(\S+) \S+\/backups\/update-rollback-\w+\.dump$/m,
-    );
-    expect(restored?.[1]).toBe(externalDatabaseUrl);
-    expect(result.stdout).toContain("Previous version restored successfully.");
-    expect(result.stdout).not.toMatch(/ exec -T db | up -d db$/m);
-    const oldApp = webUpdate
-      ? /old-compose\.yml.*docker-compose\.web-update\.yml.*up -d app$/m
-      : /old-compose\.yml up -d app$/m;
-    expect(result.stdout).toMatch(oldApp);
-  }, shellTimeout(20_000));
-
-  it("keeps writers stopped and preserves the dump when an external database restore fails", () => {
-    const result = runRollbackScenario(true, false, true);
-    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
-    expect(result.stdout).toContain("Automatic rollback stopped: database restore failed");
-    expect(result.stdout).toMatch(/Rollback dump preserved at: \S+\/backups\/update-rollback-\w+\.dump/);
-    expect(result.stdout).toMatch(/old-compose\.yml.* stop cron app/);
-    expect(result.stdout).not.toMatch(/old-compose\.yml.* up -d app/);
+  it("refuses to update a PostgreSQL installation before touching Docker", () => {
+    const result = runUpdateScenario({ databaseUrl: "postgresql://subboost:db-password@db:5432/subboost" });
+    expect(result.status, result.error?.message ?? result.stderr).toBe(1);
+    expect(result.stderr).toContain("cannot take over a PostgreSQL installation. Nothing was changed");
+    expect(`${result.stdout}${result.stderr}`).not.toContain("db-password");
+    expect(result.docker).toBe("");
   }, shellTimeout(20_000));
 
   it("never deletes a volume that existed before a failed installation", () => {
@@ -196,13 +172,33 @@ describe("self-host update rollback lifecycle", () => {
     }
   });
 
-  it("propagates cron endpoint failures to the container restart policy", () => {
-    for (const file of ["local/docker-compose.yml", "local/docker-compose.image.yml"]) {
-      const compose = readFileSync(path.join(publicRoot, file), "utf8");
-      expect(compose).toContain("curl -fsS");
-      expect(compose).toContain("failed=1");
-      expect(compose).toContain("exit 1");
-      expect(compose).not.toContain("|| true");
-    }
-  });
+  it.each(["local/docker-compose.yml", "local/docker-compose.image.yml"])(
+    "exits after a failed update so the restart policy applies, and otherwise waits for the next one (%s)",
+    (file) => {
+      const compose = load(readFileSync(path.join(publicRoot, file), "utf8")) as {
+        services: { cron: { command: string[]; restart: string } };
+      };
+      expect(compose.services.cron.restart).toBe("unless-stopped");
+      const runCron = (curlStatus: number) =>
+        spawnSync("bash", ["-s"], {
+          encoding: "utf8",
+          input: `
+            curl() { printf 'curl %s\\n' "$*"; return ${curlStatus}; }
+            sleep() { printf 'sleep %s\\n' "$1"; [ "$1" != 360 ] || exit 0; }
+            ${compose.services.cron.command.at(-1)!.replaceAll("$$", "$")}
+          `,
+          env: { ...process.env, CRON_SECRET: "cron-secret" },
+        });
+
+      const failed = runCron(22);
+      expect(failed.status).toBe(1);
+      expect(failed.stdout).toContain("sleep 30");
+      const succeeded = runCron(0);
+      expect(succeeded.status).toBe(0);
+      expect(succeeded.stdout).toContain("sleep 360");
+      expect(succeeded.stdout).toContain(
+        "curl -fsS -X POST -H Authorization: Bearer cron-secret http://app:3000/api/cron/update-subscriptions",
+      );
+    },
+  );
 });

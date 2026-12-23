@@ -10,7 +10,6 @@ export type LocalUserSummary = {
   updatedAt: string;
   lastLoginAt: string | null;
   subscriptionCount: number;
-  templateCount: number;
 };
 
 function normalizeUsername(value: unknown): string {
@@ -39,7 +38,7 @@ function formatUserSummary(row: {
   createdAt: Date;
   updatedAt: Date;
   lastLoginAt: Date | null;
-  _count: { subscriptions: number; templates: number };
+  _count: { subscriptions: number };
 }): LocalUserSummary {
   return {
     id: row.id,
@@ -48,7 +47,6 @@ function formatUserSummary(row: {
     updatedAt: row.updatedAt.toISOString(),
     lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
     subscriptionCount: row._count.subscriptions,
-    templateCount: row._count.templates,
   };
 }
 
@@ -73,8 +71,8 @@ export async function createInitialAdmin(body: unknown) {
   if (password !== passwordConfirm) throw new Error("两次输入的密码不一致。");
 
   const passwordHash = await bcrypt.hash(password, 12);
+  // Transactions run one at a time, so a concurrent setup request sees the first account here.
   const user = await prisma.$transaction(async (transaction) => {
-    await transaction.$queryRaw`SELECT pg_advisory_xact_lock(${1_397_704_283}) IS NULL AS "locked"`;
     if (await transaction.localAdmin.count()) return null;
     return transaction.localAdmin.create({
       data: { username, passwordHash, lastLoginAt: new Date() },
@@ -119,7 +117,6 @@ export async function listLocalUsers(): Promise<LocalUserSummary[]> {
       _count: {
         select: {
           subscriptions: true,
-          templates: true,
         },
       },
     },

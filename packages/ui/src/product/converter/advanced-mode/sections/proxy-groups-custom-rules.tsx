@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { ArrowRight, Check, Pencil, Trash2, X } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@subboost/ui/components/ui/button";
 import { IconButton } from "@subboost/ui/components/ui/icon-button";
 import { Input } from "@subboost/ui/components/ui/input";
@@ -25,6 +26,7 @@ import { normalizeCustomRuleValue } from "@subboost/core/rules/custom-rule-value
 import { getCustomRuleDefinition, supportsNoResolve } from "@subboost/core/rules/custom-rule-types";
 import { useConfigStore } from "@subboost/ui/store/config-store";
 import { getGeneratedPolicyTargetContext } from "@subboost/ui/store/config-store/generated-policy-targets";
+import { selectCustomGroupsWithoutAdvanced } from "@subboost/ui/store/config-store/source-selectors";
 import { allocateRuleSetId } from "@subboost/core/rules/rule-model";
 import { useProductApiAdapter } from "@subboost/ui/product/api-adapter";
 import { resolveRuleSetUrl, useRuleSetOperation } from "./use-rule-set-resolution";
@@ -124,8 +126,22 @@ export function ProxyGroupsCustomRules() {
     enabledProxyGroups,
     customProxyGroups,
     proxyGroupNameOverrides,
-    generatedYaml,
-  } = useConfigStore();
+    policyContext,
+  } = useConfigStore(
+    useShallow((state) => ({
+      customRules: state.customRules,
+      customRuleSets: state.customRuleSets,
+      addCustomRule: state.addCustomRule,
+      addModuleRules: state.addModuleRules,
+      addCustomRules: state.addCustomRules,
+      updateCustomRule: state.updateCustomRule,
+      removeCustomRule: state.removeCustomRule,
+      enabledProxyGroups: state.enabledProxyGroups,
+      customProxyGroups: selectCustomGroupsWithoutAdvanced(state),
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      policyContext: getGeneratedPolicyTargetContext(state.generatedYaml),
+    })),
+  );
 
   const [newRuleType, setNewRuleType] =
     React.useState<CustomRule["type"] | "RULE-SET">("DOMAIN");
@@ -169,8 +185,8 @@ export function ProxyGroupsCustomRules() {
     [proxyGroupNameOverrides],
   );
   const literalTargetNames = React.useMemo(() => [
-    ...customProxyGroups.map((group) => group.name), ...(getGeneratedPolicyTargetContext(generatedYaml)?.availablePolicyTargets || []),
-  ], [customProxyGroups, generatedYaml]);
+    ...customProxyGroups.map((group) => group.name), ...(policyContext?.availablePolicyTargets || []),
+  ], [customProxyGroups, policyContext]);
 
   const resolveTargetName = React.useCallback(
     (target: CustomRule["target"]) =>

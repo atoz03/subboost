@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildSubscriptionCacheExpiry,
   buildSubscriptionFetchCallbacks,
+  clearSubscriptionYamlCacheForTests,
   createSubscription,
   deleteSubscription,
   duplicateSubscription,
@@ -196,6 +197,7 @@ describe("local subscription service", () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    clearSubscriptionYamlCacheForTests();
     mocks.getAppUrl.mockReturnValue("http://127.0.0.1:3001");
     mocks.prepareRefreshCacheResult.mockReturnValue({
       ok: true,
@@ -737,24 +739,76 @@ describe("local subscription service", () => {
       expect.objectContaining({ sources: expect.any(Array) }),
       expect.objectContaining({ nodes: [expect.objectContaining({ name: "Node" })], proxyProviders: null })
     );
-    expect(mocks.prisma.subscription.update).toHaveBeenCalledWith({
-      where: { id: "sub-1" },
-      data: { lastAccessedAt: expect.any(Date) },
+    // Keeping updatedAt is what lets the cached YAML and a running refresh survive this write.
+    expect(mocks.prisma.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: "sub-1", updatedAt: row().updatedAt },
+      data: { lastAccessedAt: expect.any(Date), updatedAt: row().updatedAt },
     });
 
     mocks.prisma.subscription.findUnique.mockResolvedValueOnce(null);
     await expect(generateSubscriptionYaml("missing")).resolves.toBeNull();
 
     mocks.prisma.subscription.findUnique.mockResolvedValueOnce(
-      row({ encryptedNodes: JSON.stringify([]), encryptedConfig: JSON.stringify({}) })
+      row({ id: "empty", encryptedNodes: JSON.stringify([]), encryptedConfig: JSON.stringify({}) })
     );
     mocks.buildProxyProvidersFromConfig.mockReturnValueOnce(null);
     await expect(generateSubscriptionYaml("empty")).resolves.toBeNull();
 
     mocks.prisma.subscription.findUnique.mockResolvedValueOnce(
-      row({ encryptedNodes: JSON.stringify([]), encryptedConfig: JSON.stringify({ proxyProviders: { provider: {} } }) })
+      row({
+        id: "provider-only",
+        encryptedNodes: JSON.stringify([]),
+        encryptedConfig: JSON.stringify({ proxyProviders: { provider: {} } }),
+      })
     );
     mocks.buildProxyProvidersFromConfig.mockReturnValueOnce({ provider: { url: "https://example.com/provider.yaml" } });
     await expect(generateSubscriptionYaml("provider-only")).resolves.toMatchObject({ yaml: "mixed-port: 7890\n" });
+  });
+
+  describe("repeated YAML requests", () => {
+    const serve = async (overrides: Partial<SubscriptionRow> = {}) => {
+      mocks.prisma.subscription.findUnique.mockResolvedValueOnce(row(overrides));
+      return generateSubscriptionYaml("token-1");
+    };
+
+    afterEach(() => vi.useRealTimers());
+
+    it("reuses the YAML until the subscription changes", async () => {
+      const first = await serve();
+      mocks.generateClashYaml.mockReturnValue("mixed-port: 7891\n");
+
+      // The interval is not part of the generated content and always comes from the current row.
+      await expect(serve({ autoUpdateInterval: 600 })).resolves.toEqual({ ...first, autoUpdateIntervalSeconds: 600 });
+      expect(mocks.generateClashYaml).toHaveBeenCalledTimes(1);
+
+      const updatedAt = new Date(row().updatedAt.getTime() + 1);
+      await expect(serve({ updatedAt })).resolves.toMatchObject({ yaml: "mixed-port: 7891\n" });
+      await serve({ updatedAt });
+      expect(mocks.generateClashYaml).toHaveBeenCalledTimes(2);
+    });
+
+    it("caches at most 64 subscriptions and drops the least recently used one", async () => {
+      for (let index = 0; index < 64; index += 1) await serve({ id: `sub-${index}` });
+      await serve({ id: "sub-0" });
+      expect(mocks.generateClashYaml).toHaveBeenCalledTimes(64);
+
+      await serve({ id: "sub-64" });
+      await serve({ id: "sub-0" });
+      expect(mocks.generateClashYaml).toHaveBeenCalledTimes(65);
+
+      await serve({ id: "sub-1" });
+      expect(mocks.generateClashYaml).toHaveBeenCalledTimes(66);
+    });
+
+    it("writes the access time at most once a minute", async () => {
+      vi.useFakeTimers({ now: new Date("2026-06-01T08:00:00.000Z"), toFake: ["Date"] });
+
+      await serve({ lastAccessedAt: new Date("2026-06-01T07:59:00.001Z") });
+      expect(mocks.prisma.subscription.updateMany).not.toHaveBeenCalled();
+
+      await serve({ lastAccessedAt: new Date("2026-06-01T07:59:00.000Z") });
+      await serve({ lastAccessedAt: null });
+      expect(mocks.prisma.subscription.updateMany).toHaveBeenCalledTimes(2);
+    });
   });
 });

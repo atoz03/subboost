@@ -59,7 +59,7 @@ vi.mock("@subboost/core/types/config", () => ({
 }));
 
 vi.mock("@subboost/ui/store/config-store", () => {
-  const useConfigStore = () => mocks.store;
+  const useConfigStore = (selector: any) => selector(mocks.store);
   (useConfigStore as any).getState = () => mocks.store;
   return { useConfigStore };
 });
@@ -189,6 +189,7 @@ describe("ProxyGroupsCustomGroupsPanel card props", () => {
 
     const advanced = card.renderAdvancedContent(React.createElement("div", null, "rules"), 2) as React.ReactElement<any>;
     advanced.props.onChange({ regions: ["us"] });
+    advanced.props.onChange({ includeRegex: "HK" }, { typing: true });
     const emptyAdvanced = card.renderAdvancedContent(React.createElement("div", null, "rules"), 0) as React.ReactElement<any>;
 
     expect(mocks.store.updateCustomProxyGroup).toHaveBeenCalledWith("custom-1", { enabled: true });
@@ -199,7 +200,10 @@ describe("ProxyGroupsCustomGroupsPanel card props", () => {
     expect(mocks.store.removeCustomRule).toHaveBeenCalledWith(0);
     expect(mocks.store.updateCustomProxyGroup).toHaveBeenCalledWith("custom-1", {
       advanced: { sourceIds: ["old-source"], regions: ["us"] },
-    });
+    }, undefined);
+    expect(mocks.store.updateCustomProxyGroup).toHaveBeenCalledWith("custom-1", {
+      advanced: { sourceIds: ["old-source"], includeRegex: "HK" },
+    }, { typing: true });
     expect(advanced.props.rulesContent).not.toBeNull();
     expect(emptyAdvanced.props.rulesContent).toBeNull();
   });

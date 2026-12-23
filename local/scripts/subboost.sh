@@ -8,9 +8,6 @@ DEFAULT_BACKUP_RETENTION_COUNT="10"
 SUBBOOST_HOME="${SUBBOOST_HOME:-$DEFAULT_HOME}"
 ENV_FILE="$SUBBOOST_HOME/.env"
 COMPOSE_FILE="$SUBBOOST_HOME/docker-compose.yml"
-WEB_UPDATE_COMPOSE="$SUBBOOST_HOME/docker-compose.web-update.yml"
-WEB_UPDATE_OWNER="$SUBBOOST_HOME/.web-update-owner"
-WEB_UPDATE_LOCK="/run/subboost-web-update/lock"
 BACKUP_DIR="$SUBBOOST_HOME/backups"
 TMP_DIR=""
 
@@ -25,23 +22,11 @@ sudo_do() {
 
 prepare_private_directory() {
   local directory="$1"
-  if [ -f "$WEB_UPDATE_OWNER" ]; then
-    # Managed directories already have their private mode and installer ACL.
-    [ -d "$directory" ] || return 1
-  else
-    sudo_do mkdir -p "$directory"
-    sudo_do chmod 700 "$directory"
-    if ! is_root; then sudo_do chown "$(id -u):$(id -g)" "$directory"; fi
-  fi
+  sudo_do mkdir -p "$directory"
+  sudo_do chmod 700 "$directory"
+  if ! is_root; then sudo_do chown "$(id -u):$(id -g)" "$directory"; fi
 }
 
-grant_install_owner_read() {
-  local uid
-  [ -f "$WEB_UPDATE_OWNER" ] || return 0
-  read -r uid < "$WEB_UPDATE_OWNER" || return 1
-  [[ "$uid" =~ ^[0-9]+$ ]] || return 1
-  [ "$uid" = 0 ] || sudo_do setfacl -m "u:$uid:r--" -- "$1"
-}
 install_secret_file() { atomic_install_file "$1" "$2" 600; }
 
 docker_runner() {
@@ -75,9 +60,7 @@ compose_files() {
   shift 2
   [ -f "$compose_file" ] || die "Missing $compose_file"
   [ -f "$env_file" ] || die "Missing $env_file"
-  local -a files=(-f "$compose_file")
-  if [ -f "$WEB_UPDATE_COMPOSE" ]; then files+=(-f "$WEB_UPDATE_COMPOSE"); fi
-  (cd "$SUBBOOST_HOME" && docker_cmd compose --project-directory "$SUBBOOST_HOME" --env-file "$env_file" "${files[@]}" "$@")
+  (cd "$SUBBOOST_HOME" && docker_cmd compose --project-directory "$SUBBOOST_HOME" --env-file "$env_file" -f "$compose_file" "$@")
 }
 
 compose_files_with_image() {
@@ -228,9 +211,8 @@ stage_install_file() {
   local mode="$3"
   local staged="${destination}.candidate.$$"
   sudo_do install -m "$mode" "$source" "$staged" || return 1
-  if [ "$mode" = "600" ]; then
-    if [ -f "$WEB_UPDATE_OWNER" ]; then grant_install_owner_read "$staged"
-    elif ! is_root; then sudo_do chown "$(id -u):$(id -g)" "$staged"; fi
+  if [ "$mode" = "600" ] && ! is_root; then
+    sudo_do chown "$(id -u):$(id -g)" "$staged" || return 1
   fi
 }
 
@@ -239,60 +221,91 @@ activate_staged_file() {
   sudo_do mv -f "${destination}.candidate.$$" "$destination"
 }
 
-create_verified_dump() {
+database_script() {
+  cat <<'NODE'
+const Database = require("better-sqlite3");
+const fs = require("node:fs");
+const command = process.argv[1];
+const databasePath = process.env.DATABASE_URL.slice("file:".length).split("?")[0];
+
+async function readBackup() {
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  const backup = Buffer.concat(chunks);
+  const database = new Database(backup);
+  const result = database.pragma("integrity_check", { simple: true });
+  if (result !== "ok") throw new Error(`integrity check failed: ${result}`);
+  database.prepare("SELECT 1 FROM _prisma_migrations").get();
+  return backup;
+}
+
+async function main() {
+  if (command === "backup") {
+    const backup = new Database(databasePath, { readonly: true, fileMustExist: true }).serialize();
+    // The write-ahead log is merged into the copy, so mark it as a database without one.
+    backup[18] = backup[19] = 1;
+    process.stdout.write(backup);
+    return;
+  }
+  const backup = await readBackup();
+  if (command !== "restore") return;
+  fs.writeFileSync(`${databasePath}.restore`, backup, { mode: 0o600, flush: true });
+  // The old write-ahead log would be replayed over the restored file and corrupt it.
+  fs.rmSync(`${databasePath}-wal`, { force: true });
+  fs.rmSync(`${databasePath}-shm`, { force: true });
+  fs.renameSync(`${databasePath}.restore`, databasePath);
+}
+
+main().catch((error) => {
+  console.error(`Database ${command}: ${error.message}`);
+  process.exitCode = 1;
+});
+NODE
+}
+
+# Runs backup, verify or restore in a temporary container, because only the app image is sure to have
+# SQLite. The app may be running for the first two, but must be stopped for a restore.
+database_command() {
+  local command="$1" env_file="${2:-$ENV_FILE}" compose_file="${3:-$COMPOSE_FILE}"
+  compose_files "$env_file" "$compose_file" run --rm --no-deps -T app node -e "$(database_script)" "$command"
+}
+
+create_verified_backup() {
   local output="$1"
   local partial="${output}.partial"
-  local -a dump_status verify_status
+  local -a status
   prepare_private_directory "$(dirname "$output")"
   sudo_do install -m 600 /dev/null "$partial"
-  if compose config --services 2>/dev/null | grep -Fxq db; then
-    set +e
-    compose exec -T db pg_dump -Fc -U "${POSTGRES_USER:-subboost}" -d "${POSTGRES_DB:-subboost}" | sudo_do tee "$partial" >/dev/null
-    dump_status=("${PIPESTATUS[@]}")
-    set -e
-  else
-    command -v pg_dump >/dev/null 2>&1 || die "pg_dump command is missing"
-    command -v pg_restore >/dev/null 2>&1 || die "pg_restore command is missing"
-    set +e
-    pg_dump -Fc --dbname="$DATABASE_URL" | sudo_do tee "$partial" >/dev/null
-    dump_status=("${PIPESTATUS[@]}")
-    set -e
-  fi
-  if (( dump_status[0] != 0 || dump_status[1] != 0 )) || [ ! -s "$partial" ]; then
+  set +e
+  database_command backup </dev/null | sudo_do tee "$partial" >/dev/null
+  status=("${PIPESTATUS[@]}")
+  set -e
+  if (( status[0] != 0 || status[1] != 0 )); then
     sudo_do rm -f -- "$partial"
-    say "Backup failed: pg_dump=${dump_status[0]} write=${dump_status[1]}"
+    say "Backup failed: snapshot=${status[0]} write=${status[1]}"
     return 1
   fi
-  if compose config --services 2>/dev/null | grep -Fxq db; then
-    set +e
-    sudo_do cat "$partial" | (
-      compose exec -T db pg_restore --list >/dev/null
-      restore_status=$?
-      # pg_restore --list may finish before consuming the complete archive.
-      cat >/dev/null || exit 1
-      exit "$restore_status"
-    )
-    verify_status=("${PIPESTATUS[@]}")
-    set -e
-  else
-    set +e
-    sudo_do cat "$partial" | (
-      pg_restore --list >/dev/null
-      restore_status=$?
-      # pg_restore --list may finish before consuming the complete archive.
-      cat >/dev/null || exit 1
-      exit "$restore_status"
-    )
-    verify_status=("${PIPESTATUS[@]}")
-    set -e
-  fi
-  if (( verify_status[0] != 0 || verify_status[1] != 0 )); then
+  set +e
+  sudo_do cat "$partial" | database_command verify
+  status=("${PIPESTATUS[@]}")
+  set -e
+  if (( status[0] != 0 || status[1] != 0 )); then
     sudo_do rm -f -- "$partial"
-    say "Backup verification failed: read=${verify_status[0]} verify=${verify_status[1]}"
+    say "Backup verification failed: read=${status[0]} verify=${status[1]}"
     return 1
   fi
-  if ! grant_install_owner_read "$partial"; then sudo_do rm -f -- "$partial"; return 1; fi
   sudo_do mv "$partial" "$output"
+}
+
+restore_database() {
+  local backup="$1"
+  shift
+  local -a status
+  set +e
+  sudo_do cat "$backup" | database_command restore "$@"
+  status=("${PIPESTATUS[@]}")
+  set -e
+  (( status[0] == 0 && status[1] == 0 ))
 }
 
 port_number() {
@@ -316,15 +329,9 @@ container_state() {
   docker_cmd inspect -f '{{.State.Status}}' "$container_id" 2>/dev/null || true
 }
 
-container_health() {
-  local container_id="$1"
-  [ -n "$container_id" ] || return 0
-  docker_cmd inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container_id" 2>/dev/null || true
-}
-
 service_status_text() {
   local service="$1"
-  local container_id state health
+  local container_id state
   container_id="$(service_container_id "$service")"
   if [ -z "$container_id" ]; then
     printf '未创建\n'
@@ -333,19 +340,7 @@ service_status_text() {
 
   state="$(container_state "$container_id")"
   case "$state" in
-    running)
-      if [ "$service" = "db" ]; then
-        health="$(container_health "$container_id")"
-        case "$health" in
-          healthy) printf '运行中，健康\n' ;;
-          starting) printf '运行中，健康检查中\n' ;;
-          unhealthy) printf '运行中，未健康\n' ;;
-          *) printf '运行中\n' ;;
-        esac
-      else
-        printf '运行中\n'
-      fi
-      ;;
+    running) printf '运行中\n' ;;
     exited) printf '已停止\n' ;;
     restarting) printf '正在重启\n' ;;
     dead) printf '异常停止\n' ;;
@@ -423,7 +418,7 @@ status_cmd() {
   say ""
   say "服务状态:"
   say "应用: $(service_status_text app)"
-  say "数据库: 外部 PostgreSQL"
+  say "数据库: SQLite"
   say ""
   say "健康检查: $(health_status_text)"
   say "备份目录: $BACKUP_DIR"
@@ -432,17 +427,11 @@ status_cmd() {
 }
 
 update_cmd() {
-  if [ -f "$WEB_UPDATE_COMPOSE" ] && ! [[ /dev/fd/9 -ef "$WEB_UPDATE_LOCK" ]]; then
-    (update_locked) 9<"$WEB_UPDATE_LOCK"
-  else
-    update_locked
-  fi
-}
-
-update_locked() {
-  if [ -f "$WEB_UPDATE_COMPOSE" ]; then flock -n 9 || die "A SubBoost update is already running."; fi
-  local web_update="${SUBBOOST_WEB_UPDATE:-0}"
   load_env
+  case "${DATABASE_URL:-file:}" in
+    file:*) ;;
+    *) die "This release stores its data in SQLite and cannot take over a PostgreSQL installation. Nothing was changed; install it separately and add your accounts and subscriptions there." ;;
+  esac
   prepare_temp_directory
   local release_url="${SUBBOOST_RELEASE_URL:-}"
   local release_file="$TMP_DIR/release.json"
@@ -452,11 +441,10 @@ update_locked() {
   local old_env="$TMP_DIR/old.env"
   local old_compose="$TMP_DIR/old-compose.yml"
   local old_manager="$TMP_DIR/old-manager"
-  local rollback_dump="$BACKUP_DIR/update-rollback-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  local rollback_backup="$BACKUP_DIR/update-rollback-$(date -u +%Y%m%dT%H%M%SZ).db"
   local image="${SUBBOOST_IMAGE:-}" compose_url="" manager_url="" services="" old_binding old_host old_port requested_port requested_host
-  local app_id old_image_id rollback_tag old_image_ref update_error restore_error db_ready old_services
+  local app_id old_image_id rollback_tag old_image_ref update_error restore_error
   local manager_present=0 old_manager_present=0
-  local -a restore_status
   if is_official_fixed_release_url "$release_url"; then
     say "Detected old fixed release update source; switching updates to stable latest."
     release_url="$DEFAULT_STABLE_RELEASE_URL"
@@ -475,7 +463,6 @@ update_locked() {
       say "Handing this update to the release manager..."; SUBBOOST_MANAGER_HANDOFF=1 bash "$candidate_manager" update; return; fi
   else
     [ "${SUBBOOST_MANAGER_HANDOFF:-0}" != "1" ] || die "Release manifest unavailable; manager handoff aborted."
-    [ "$web_update" != "1" ] || die "Release manifest unavailable; web update aborted."
     say "Release manifest unavailable; updating current image and compose only."
     cp "$COMPOSE_FILE" "$candidate_compose"
     if [ -f "${SUBBOOST_BIN:-/usr/local/bin/subboost}" ]; then
@@ -485,14 +472,6 @@ update_locked() {
   fi
   [ -n "$manager_url" ] && manager_present=1
   [ -n "$image" ] || die "SUBBOOST_IMAGE is missing."
-  if [ "$web_update" = "1" ]; then
-    app_id="$(service_container_id app)"
-    [ -n "$app_id" ] || die "Cannot identify the current app container."
-    if [ "$(docker_cmd inspect -f '{{.Config.Image}}' "$app_id")" = "$image" ]; then
-      say "SubBoost already runs the configured release."
-      return
-    fi
-  fi
   read_env_file > "$candidate_env"
   cp "$candidate_env" "$old_env"
   cp "$COMPOSE_FILE" "$old_compose"
@@ -549,12 +528,12 @@ update_locked() {
     docker_cmd image rm "$rollback_tag" >/dev/null 2>&1 || true
     die "Update aborted because app and cron could not be paused safely."
   fi
-  if ! create_verified_dump "$rollback_dump"; then
+  if ! create_verified_backup "$rollback_backup"; then
     compose up -d app cron || true
     wait_for_health || true
     sudo_do rm -f "${ENV_FILE}.candidate.$$" "${COMPOSE_FILE}.candidate.$$" "${SUBBOOST_BIN:-/usr/local/bin/subboost}.candidate.$$"
     docker_cmd image rm "$rollback_tag" >/dev/null 2>&1 || true
-    die "Update aborted because a verified rollback dump could not be created."
+    die "Update aborted because a verified rollback backup could not be created."
   fi
 
   update_error=""
@@ -587,32 +566,19 @@ update_locked() {
       atomic_install_file "$old_manager" "${SUBBOOST_BIN:-/usr/local/bin/subboost}" 755 || restore_error="old manager metadata restore failed"
     fi
     load_env
-    old_services="$(compose_files "$old_env" "$old_compose" config --services 2>/dev/null || true)"
-    if printf '%s\n' "$old_services" | grep -Fxq db; then
-      db_ready=1
-      compose_files "$old_env" "$old_compose" up -d db || { restore_error="old database container did not start"; db_ready=0; }
-      if [ "$db_ready" = "1" ]; then
-        set +e
-        sudo_do cat "$rollback_dump" | compose_files "$old_env" "$old_compose" exec -T db pg_restore --clean --if-exists --exit-on-error --no-owner --no-privileges -U "${POSTGRES_USER:-subboost}" -d "${POSTGRES_DB:-subboost}"
-        restore_status=("${PIPESTATUS[@]}")
-        set -e
-        if (( restore_status[0] != 0 || restore_status[1] != 0 )); then restore_error="database restore failed"; fi
-      fi
-    elif ! pg_restore --clean --if-exists --exit-on-error --no-owner --no-privileges --dbname="$DATABASE_URL" "$rollback_dump"; then
-      restore_error="database restore failed"
-    fi
+    restore_database "$rollback_backup" "$old_env" "$old_compose" || restore_error="database restore failed"
     if [ -n "$restore_error" ]; then
       compose_files "$old_env" "$old_compose" stop cron app >/dev/null 2>&1 || true
       say "Automatic rollback stopped: $restore_error"
-      say "Rollback dump preserved at: $rollback_dump"
-      say "Keep app and cron stopped. Restore manually with pg_restore before restarting them."
+      say "Rollback backup preserved at: $rollback_backup"
+      say "Keep app and cron stopped. Fix the cause, then run: subboost restore $rollback_backup"
       return 1
     fi
     compose_files "$old_env" "$old_compose" up -d app
     if ! wait_for_health; then
       compose_files "$old_env" "$old_compose" stop cron app >/dev/null 2>&1 || true
       say "Database and old image were restored, but the old app did not become healthy."
-      say "Rollback dump preserved at: $rollback_dump"
+      say "Rollback backup preserved at: $rollback_backup"
       return 1
     fi
     compose_files "$old_env" "$old_compose" up -d --no-deps cron
@@ -692,9 +658,9 @@ main() {
     update) update_cmd ;;
     logs) logs_cmd "$@" ;;
     backup) backup_cmd ;;
+    restore) restore_cmd "$@" ;;
     restart) restart_cmd ;;
     doctor) doctor_cmd ;;
-    enable-web-update|check-web-update-host) web_update_host "$command" ;;
     *) die "Unknown command: $command" ;;
   esac
 }
@@ -708,7 +674,7 @@ load_maintenance_module() {
   source "$module"
 }
 backup_cmd() { load_maintenance_module; backup_cmd "$@"; }
-web_update_host() { load_maintenance_module; web_update_host "$@"; }
+restore_cmd() { load_maintenance_module; restore_cmd "$@"; }
 # END MAINTENANCE MODULE
 
 if [ "${SUBBOOST_SCRIPT_SOURCE_ONLY:-0}" != "1" ]; then

@@ -263,44 +263,50 @@ function buildMemberFromRef(
   return name ? { ref, key, name, kind: ref.kind } : null;
 }
 
-function nodePassesAdvancedFilters(
-  member: ProxyGroupResolvedMember,
+function createNodeFilter(
   nodeByName: Map<string, ParsedNode>,
   advanced: ProxyGroupAdvancedConfig
-): boolean {
-  if (member.ref.kind !== "node") return true;
-  const node = nodeByName.get(member.ref.name);
-  if (!node) return false;
-
-  const sourceIds = normalizeStringList(advanced.sourceIds);
-  if (sourceIds.length > 0) {
-    const sourceIdSet = new Set(sourceIds);
-    if (!getNodeSourceIds(node).some((id) => sourceIdSet.has(id))) return false;
-  }
-
-  const regions = normalizeRegions(advanced.regions);
-  if (!matchesRegion(member.ref.name, regions)) return false;
-
+): (member: ProxyGroupResolvedMember) => boolean {
+  const sourceIdSet = new Set(advanced.sourceIds);
+  const regions = advanced.regions || [];
   const includeRe = compileRegex(advanced.includeRegex);
-  if (includeRe && !includeRe.test(member.ref.name)) return false;
   const excludeRe = compileRegex(advanced.excludeRegex);
-  if (excludeRe && excludeRe.test(member.ref.name)) return false;
 
-  return true;
+  return (member) => {
+    if (member.ref.kind !== "node") return true;
+    const node = nodeByName.get(member.ref.name);
+    if (!node) return false;
+    if (sourceIdSet.size > 0 && !getNodeSourceIds(node).some((id) => sourceIdSet.has(id))) return false;
+    if (!matchesRegion(member.ref.name, regions)) return false;
+    if (includeRe && !includeRe.test(member.ref.name)) return false;
+    if (excludeRe && excludeRe.test(member.ref.name)) return false;
+    return true;
+  };
 }
 
 export function resolveProxyGroupMembers(options: ResolveProxyGroupMembersOptions): ResolveProxyGroupMembersResult {
-  const advanced = normalizeProxyGroupAdvancedConfig(options.advanced);
-  const nodeByName = new Map(options.nodes.map((node) => [node.name, node]));
+  return createProxyGroupMemberResolver(options)(options);
+}
+
+/**
+ * Prepares the lookups that all groups of one configuration share. A full template resolves more than
+ * thirty groups against the same nodes, and building these maps for each of them took most of the time.
+ */
+export function createProxyGroupMemberResolver(
+  context: Omit<ResolveProxyGroupMembersOptions, "defaultProxyNames" | "advanced" | "self">
+): (
+  group: Pick<ResolveProxyGroupMembersOptions, "defaultProxyNames" | "advanced" | "self">
+) => ResolveProxyGroupMembersResult {
+  const nodeByName = new Map(context.nodes.map((node) => [node.name, node]));
   const nodeNameSet = new Set(nodeByName.keys());
   const moduleNameToId = new Map<string, string>();
-  for (const [id, name] of Object.entries(options.moduleNames || {})) {
+  for (const [id, name] of Object.entries(context.moduleNames || {})) {
     const trimmed = name.trim();
     if (id && trimmed) moduleNameToId.set(trimmed, id);
   }
   const customNameToId = new Map<string, string>();
   const customGroupsById = new Map<string, CustomProxyGroup>();
-  for (const group of options.customProxyGroups || []) {
+  for (const group of context.customProxyGroups || []) {
     if (group.enabled === false) continue;
     const name = typeof group.name === "string" ? group.name.trim() : "";
     if (group.id && name) {
@@ -309,68 +315,60 @@ export function resolveProxyGroupMembers(options: ResolveProxyGroupMembersOption
     }
   }
 
+  const memberByName = new Map<string, ProxyGroupResolvedMember | null>();
   const buildMembersFromNames = (names: string[]) => {
-    const out: ProxyGroupResolvedMember[] = [];
-    const seen = new Set<string>();
-    for (const rawName of names || []) {
+    const members = new Map<string, ProxyGroupResolvedMember>();
+    for (const rawName of names) {
       if (typeof rawName !== "string") continue;
-      const member = buildMemberFromName(rawName, { nodeNameSet, moduleNameToId, customNameToId });
-      if (!member || seen.has(member.key)) continue;
-      if (options.self && member.key === `${options.self.kind}:${options.self.id}`) continue;
-      seen.add(member.key);
-      out.push(member);
+      let member = memberByName.get(rawName);
+      if (member === undefined) {
+        member = buildMemberFromName(rawName, { nodeNameSet, moduleNameToId, customNameToId });
+        memberByName.set(rawName, member);
+      }
+      if (member && !members.has(member.key)) members.set(member.key, member);
     }
-    return out;
+    return members;
   };
+  const sharedAvailable = context.availableProxyNames ? buildMembersFromNames(context.availableProxyNames) : null;
 
-  const defaultCandidates = buildMembersFromNames(options.defaultProxyNames || []);
-  const availableCandidates = buildMembersFromNames(options.availableProxyNames || options.defaultProxyNames || []);
-  const availableByKey = new Map(availableCandidates.map((member) => [member.key, member]));
-  const candidateMap = new Map(defaultCandidates.map((member) => [member.key, member]));
+  return ({ defaultProxyNames, advanced: rawAdvanced, self }) => {
+    const advanced = normalizeProxyGroupAdvancedConfig(rawAdvanced);
+    const selfKey = self ? `${self.kind}:${self.id}` : null;
+    const candidates = buildMembersFromNames(defaultProxyNames || []);
+    const available = sharedAvailable ?? new Map(candidates);
 
-  for (const ref of advanced.extraMembers || []) {
-    const member = availableByKey.get(getProxyGroupMemberKey(ref)) || buildMemberFromRef(ref, {
-      nodeNameSet,
-      moduleNames: options.moduleNames || {},
-      customGroupsById,
-    });
-    if (!member || candidateMap.has(member.key)) continue;
-    if (options.self && member.key === `${options.self.kind}:${options.self.id}`) continue;
-    candidateMap.set(member.key, member);
-  }
+    for (const ref of advanced.extraMembers || []) {
+      const key = getProxyGroupMemberKey(ref);
+      if (candidates.has(key)) continue;
+      const member = available.get(key) || buildMemberFromRef(ref, {
+        nodeNameSet,
+        moduleNames: context.moduleNames || {},
+        customGroupsById,
+      });
+      if (member) candidates.set(key, member);
+    }
+    if (selfKey) candidates.delete(selfKey);
 
-  const candidates = Array.from(candidateMap.values());
-  const extraKeys = new Set((advanced.extraMembers || []).map(getProxyGroupMemberKey));
-  const excludedKeys = new Set((advanced.excludedMembers || []).map(getProxyGroupMemberKey));
-  const includedBase = candidates.filter((member) => {
-    if (excludedKeys.has(member.key)) return false;
-    if (extraKeys.has(member.key)) return true;
-    return nodePassesAdvancedFilters(member, nodeByName, advanced);
-  });
+    const extraKeys = new Set((advanced.extraMembers || []).map(getProxyGroupMemberKey));
+    const excludedKeys = new Set((advanced.excludedMembers || []).map(getProxyGroupMemberKey));
+    const passesFilters = createNodeFilter(nodeByName, advanced);
+    const included = new Map<string, ProxyGroupResolvedMember>();
+    const include = (member: ProxyGroupResolvedMember | undefined) => {
+      if (!member || excludedKeys.has(member.key)) return;
+      if (extraKeys.has(member.key) || passesFilters(member)) included.set(member.key, member);
+    };
+    for (const ref of advanced.memberOrder || []) include(candidates.get(getProxyGroupMemberKey(ref)));
+    for (const member of candidates.values()) if (!included.has(member.key)) include(member);
 
-  const byKey = new Map(includedBase.map((member) => [member.key, member]));
-  const ordered: ProxyGroupResolvedMember[] = [];
-  const used = new Set<string>();
-  for (const ref of advanced.memberOrder || []) {
-    const key = getProxyGroupMemberKey(ref);
-    const member = byKey.get(key);
-    if (!member || used.has(key)) continue;
-    used.add(key);
-    ordered.push(member);
-  }
-  for (const member of includedBase) {
-    if (used.has(member.key)) continue;
-    used.add(member.key);
-    ordered.push(member);
-  }
+    const ordered = Array.from(included.values());
+    const others = Array.from(available.values()).filter((member) => member.key !== selfKey);
+    const excluded = (others.length > 0 ? others : Array.from(candidates.values()))
+      .filter((member) => !included.has(member.key));
 
-  const includedKeys = new Set(ordered.map((member) => member.key));
-  const excludedSource = availableCandidates.length > 0 ? availableCandidates : candidates;
-  const excluded = excludedSource.filter((member) => !includedKeys.has(member.key));
-
-  return {
-    included: ordered,
-    excluded,
-    proxyNames: ordered.map((member) => member.name),
+    return {
+      included: ordered,
+      excluded,
+      proxyNames: ordered.map((member) => member.name),
+    };
   };
 }

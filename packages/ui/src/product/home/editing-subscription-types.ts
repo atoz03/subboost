@@ -14,6 +14,11 @@ export type EditingSubscriptionLoaderOptions = {
   userId?: string | null;
   authChecked?: boolean;
   loadSubscription?: (id: string) => Promise<Response>;
+  /**
+   * Makes the load optional. Asked right before the loaded subscription replaces the editor; false, or a
+   * failed load, keeps the editor as it is.
+   */
+  canReplaceDraft?: () => boolean;
   loginHref?: string;
   setCopied: (copied: boolean) => void;
   setEditingSubscription: (subscription: EditingSubscription | null) => void;

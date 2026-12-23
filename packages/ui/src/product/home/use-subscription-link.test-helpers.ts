@@ -32,12 +32,20 @@ export function makeOptions(overrides: Record<string, unknown> = {}) {
     fetchUser: vi.fn(),
     clearUser: vi.fn(),
     subscriptionAdapter: makeAdapter(),
-    generatedYaml: "proxies: []",
     editingSubscription: null,
     setEditingSubscription: vi.fn(),
+    ...overrides,
+  } as any;
+}
+
+/** The config store as the hook reads it when a subscription is saved. */
+export function makeConfigState(overrides: Record<string, unknown> = {}) {
+  const state = {
+    generatedYaml: "proxies: []",
+    generateConfig: vi.fn((): string => state.generatedYaml),
     appliedTemplateId: "template-1",
     template: "full",
-    storeSources: [
+    sources: [
       {
         id: "source-url",
         type: "url",
@@ -69,6 +77,12 @@ export function makeOptions(overrides: Record<string, unknown> = {}) {
     testInterval: 600,
     cnIpNoResolve: true,
     experimentalCnUseCnRuleSet: false,
+    nodeNameFilter: { enabled: false, excludeRegexes: [] },
+    proxyGroupAdvanced: {},
+    proxyGroupAdvancedModeEnabled: false,
+    proxyGroupOrder: [],
+    groupListeners: [],
     ...overrides,
   } as any;
+  return state;
 }

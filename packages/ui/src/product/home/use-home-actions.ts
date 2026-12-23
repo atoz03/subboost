@@ -2,7 +2,6 @@
 
 import * as React from "react";
 import type { SubscriptionSource } from "@subboost/ui/store/config-store";
-import type { ParsedNode } from "@subboost/core/types/node";
 import { isSourcePendingImport } from "@subboost/ui/product/subscription/source-import-state";
 import {
   useProductInteractionAdapter,
@@ -14,36 +13,20 @@ import { useConfigStore } from "@subboost/ui/store/config-store";
 import { toast } from "@subboost/ui/components/ui/toaster";
 
 type UseHomeActionsOptions = {
-  generatedYaml: string;
-  generatedYamlError: string | null;
-  appliedTemplateId: string | null;
   recordConfigDownload?: (templateId: string | null) => void;
-  storeSources: SubscriptionSource[];
-  nodes: ParsedNode[];
-  clearNodes: () => void;
-  parseMultipleSources: (sources: SubscriptionSource[]) => Promise<void>;
-  generateConfig: () => string;
 };
 
-export function useHomeActions({
-  generatedYaml,
-  generatedYamlError,
-  appliedTemplateId,
-  recordConfigDownload,
-  storeSources,
-  nodes,
-  clearNodes,
-  parseMultipleSources,
-  generateConfig,
-}: UseHomeActionsOptions) {
+export function useHomeActions({ recordConfigDownload }: UseHomeActionsOptions) {
   const interactions = useProductInteractionAdapter();
 
   const handleDownload = React.useCallback((mode: ProductMode) => {
-    if (!generatedYaml || generatedYamlError) return;
-
-    recordConfigDownload?.(appliedTemplateId);
-
     const state = useConfigStore.getState();
+    // Generated here because the preview may still be waiting for a pause in typing.
+    const generatedYaml = state.generateConfig();
+    if (!generatedYaml) return;
+
+    recordConfigDownload?.(state.appliedTemplateId);
+
     interactions.configDownloaded?.({
       mode,
       nodeCount: state.nodes.length,
@@ -67,7 +50,7 @@ export function useHomeActions({
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     }, 100);
-  }, [appliedTemplateId, generatedYaml, generatedYamlError, interactions, recordConfigDownload]);
+  }, [interactions, recordConfigDownload]);
 
   const trackConfigGenerate = React.useCallback((mode: ProductMode, result: ProductInteractionResult) => {
     const state = useConfigStore.getState();
@@ -112,11 +95,11 @@ export function useHomeActions({
   }, [interactions]);
 
   const handleGenerate = React.useCallback(async (mode: ProductMode) => {
-    const pendingSources = storeSources.filter(isSourcePendingImport);
+    const { sources, nodes, generatedYaml: before, clearNodes, generateConfig, parseMultipleSources } = useConfigStore.getState();
+    const pendingSources = sources.filter(isSourcePendingImport);
 
     // 如果已有节点，直接生成配置（不自动重新导入，避免覆盖用户改名/删除/排序）
     if (nodes.length > 0) {
-      const before = generatedYaml;
       const after = generateConfig();
       const error = useConfigStore.getState().generatedYamlError;
       if (error) {
@@ -165,7 +148,6 @@ export function useHomeActions({
     }
 
     // 没有节点且没有可导入源：仍允许生成（可能用于清空/重置）
-    const before = generatedYaml;
     const after = generateConfig();
     const error = useConfigStore.getState().generatedYamlError;
     if (error) {
@@ -174,19 +156,8 @@ export function useHomeActions({
       return;
     }
     toast({ title: before !== after ? "已生成配置" : "配置未变化", variant: before !== after ? "success" : "info" });
-    trackConfigGenerate(mode, storeSources.some((source) => source.content.trim()) ? "success" : "noInput");
-  }, [
-    clearNodes,
-    generateConfig,
-    generatedYaml,
-    nodes.length,
-    parseMultipleSources,
-    storeSources,
-    trackConfigGenerate,
-    trackSourceImportResults,
-  ]);
+    trackConfigGenerate(mode, sources.some((source) => source.content.trim()) ? "success" : "noInput");
+  }, [trackConfigGenerate, trackSourceImportResults]);
 
-  const hasValidSources = React.useMemo(() => storeSources.some((s) => s.content.trim()), [storeSources]);
-
-  return { handleDownload, handleGenerate, hasValidSources };
+  return { handleDownload, handleGenerate };
 }

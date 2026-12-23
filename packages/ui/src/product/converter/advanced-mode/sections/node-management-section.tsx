@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { List, Search } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { Button } from "@subboost/ui/components/ui/button";
 import { confirmDialog } from "@subboost/ui/components/ui/confirm-dialog";
@@ -14,6 +15,7 @@ import {
   resolveNodeNameFilter,
 } from "@subboost/core/subscription/node-name-filter";
 import { useConfigStore, type SubscriptionSource } from "@subboost/ui/store/config-store";
+import { createSourcesSelector } from "@subboost/ui/store/config-store/source-selectors";
 import { useProductInteractionAdapter } from "@subboost/ui/product/interactions";
 import { SectionHeader } from "../section-header";
 import { NodeManagementAutoProcessingDialog } from "./node-management/auto-processing-dialog";
@@ -33,6 +35,14 @@ function canGenerateProxyProvider(source: SubscriptionSource): boolean {
   } catch {
     return false;
   }
+}
+
+const selectSourceNaming = createSourcesSelector("id", "tag", "nameTemplate", "lastParsedTag", "lastParsedNameTemplate");
+
+/** Read at the moment of use, so that the callbacks given to the rows stay the same while nodes change. */
+function getEffectiveNodeNames(): string[] {
+  const { nodes, nodeNameFilter } = useConfigStore.getState();
+  return resolveNodeNameFilter(nodes, nodeNameFilter ?? DEFAULT_NODE_NAME_FILTER_CONFIG).effectiveNodes.map((node) => node.name);
 }
 
 function hasAcceptedListenerPortWarning(): boolean {
@@ -62,6 +72,7 @@ export function NodeManagementSection({
 }) {
   const {
     sources,
+    hasProxyProviders,
     nodes,
     nodeNameFilter,
     deletedNodeNames,
@@ -76,7 +87,26 @@ export function NodeManagementSection({
     setListenerPort,
     bulkSetListenerPorts,
     setNodeNameFilter,
-  } = useConfigStore();
+  } = useConfigStore(
+    useShallow((state) => ({
+      sources: selectSourceNaming(state),
+      hasProxyProviders: state.sources.some(canGenerateProxyProvider),
+      nodes: state.nodes,
+      nodeNameFilter: state.nodeNameFilter,
+      deletedNodeNames: state.deletedNodeNames,
+      deletedNodes: state.deletedNodes,
+      removeNode: state.removeNode,
+      restoreDeletedNode: state.restoreDeletedNode,
+      renameNode: state.renameNode,
+      restoreNodeName: state.restoreNodeName,
+      bulkRenameNodes: state.bulkRenameNodes,
+      setNodeOrder: state.setNodeOrder,
+      listenerPorts: state.listenerPorts,
+      setListenerPort: state.setListenerPort,
+      bulkSetListenerPorts: state.bulkSetListenerPorts,
+      setNodeNameFilter: state.setNodeNameFilter,
+    })),
+  );
 
   const normalizedNodeNameFilter = nodeNameFilter ?? DEFAULT_NODE_NAME_FILTER_CONFIG;
   const activeFilterCount = normalizedNodeNameFilter.enabled
@@ -88,10 +118,6 @@ export function NodeManagementSection({
     [nodes, normalizedNodeNameFilter]
   );
   const effectiveNodes = nodeNameFilterResult.effectiveNodes;
-  const hasProxyProviders = React.useMemo(
-    () => sources.some(canGenerateProxyProvider),
-    [sources]
-  );
 
   const deletedMarkedNodes = React.useMemo(() => {
     const activeOrigins = new Set<string>();
@@ -194,10 +220,6 @@ export function NodeManagementSection({
     effectiveNodes.forEach((n, i) => map.set(n.name, i));
     return map;
   }, [effectiveNodes]);
-  const effectiveNodeNames = React.useMemo(
-    () => effectiveNodes.map((node) => node.name),
-    [effectiveNodes]
-  );
 
   const visibleNodes = React.useMemo(() => {
     const keyword = nodeSearchKeyword.trim().toLowerCase();
@@ -207,27 +229,29 @@ export function NodeManagementSection({
 
   const setEffectiveNodeOrder = React.useCallback(
     (nodeName: string, order: number) => {
-      const currentIndex = nodeIndexByName.get(nodeName);
-      if (currentIndex === undefined || !Number.isFinite(order)) return;
+      const effectiveNodeNames = getEffectiveNodeNames();
+      const currentIndex = effectiveNodeNames.indexOf(nodeName);
+      if (currentIndex < 0 || !Number.isFinite(order)) return;
       const targetIndex = Math.max(
         0,
-        Math.min(effectiveNodes.length - 1, Math.floor(order) - 1)
+        Math.min(effectiveNodeNames.length - 1, Math.floor(order) - 1)
       );
       if (targetIndex === currentIndex) return;
       setNodeOrder(nodeName, targetIndex + 1, effectiveNodeNames);
     },
-    [effectiveNodeNames, effectiveNodes.length, nodeIndexByName, setNodeOrder]
+    [setNodeOrder]
   );
 
   const moveEffectiveNode = React.useCallback(
     (nodeName: string, direction: "up" | "down") => {
-      const currentIndex = nodeIndexByName.get(nodeName);
-      if (currentIndex === undefined) return;
+      const effectiveNodeNames = getEffectiveNodeNames();
+      const currentIndex = effectiveNodeNames.indexOf(nodeName);
+      if (currentIndex < 0) return;
       const nextIndex = direction === "up" ? currentIndex - 1 : currentIndex + 1;
-      if (nextIndex < 0 || nextIndex >= effectiveNodes.length) return;
-      setEffectiveNodeOrder(nodeName, nextIndex + 1);
+      if (nextIndex < 0 || nextIndex >= effectiveNodeNames.length) return;
+      setNodeOrder(nodeName, nextIndex + 1, effectiveNodeNames);
     },
-    [effectiveNodes.length, nodeIndexByName, setEffectiveNodeOrder]
+    [setNodeOrder]
   );
 
   const visibleDeletedMarkedNodes = React.useMemo(() => {
@@ -303,7 +327,7 @@ export function NodeManagementSection({
       const sourceIds = getNodeSourceIds(node);
       const candidates = sourceIds
         .map((id) => sources.find((s) => s.id === id))
-        .filter((s): s is SubscriptionSource => Boolean(s));
+        .filter((s) => s !== undefined);
 
       const tags: string[] = [];
       const tagSeen = new Set<string>();
@@ -372,13 +396,8 @@ export function NodeManagementSection({
   );
 
   const commitListenerPort = React.useCallback(
-    (nodeName: string) => {
-      const draft = Object.prototype.hasOwnProperty.call(listenerPortDrafts, nodeName)
-        ? listenerPortDrafts[nodeName]
-        : typeof listenerPorts[nodeName] === "number"
-          ? String(listenerPorts[nodeName])
-          : "";
-      const raw = draft.trim();
+    (nodeName: string, text: string) => {
+      const raw = text.trim();
 
       const clearDraft = () =>
         setListenerPortDrafts((prev) => {
@@ -411,7 +430,7 @@ export function NodeManagementSection({
         return;
       }
 
-      for (const [name, existing] of Object.entries(listenerPorts)) {
+      for (const [name, existing] of Object.entries(useConfigStore.getState().listenerPorts)) {
         if (name === nodeName) continue;
         if (existing === port) {
           setError(`监听端口冲突：${port}`);
@@ -424,7 +443,7 @@ export function NodeManagementSection({
       setListenerPort(nodeName, port);
       interactions.listenerPortConfigured?.({ mode: "advanced" });
     },
-    [interactions, listenerPortDrafts, listenerPorts, setListenerPort]
+    [interactions, setListenerPort]
   );
 
   const clearListenerPortUiState = React.useCallback((nodeNames: string[]) => {

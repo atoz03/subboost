@@ -25,6 +25,38 @@ import {
   type VisualDisplayGroup,
 } from "./visual-graph/proxy-groups-preview";
 
+/** Takes text instead of the node: every edit parses the nodes again, but their rows rarely change. */
+const PreviewNodeRow = React.memo(function PreviewNodeRow({ name, type }: { name: string; type: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-md px-2 py-1 text-[10px] hover:bg-ink/5">
+      <div
+        className={cn(
+          "h-2 w-2 rounded-full flex-shrink-0 shadow-[0_0_0_3px_color-mix(in_oklab,var(--ink)_3%,transparent)]",
+          type === "ss"
+            ? "bg-blue-400"
+            : type === "vmess"
+              ? "bg-green-400"
+              : type === "vless"
+                ? "bg-purple-400"
+                : type === "trojan"
+                  ? "bg-red-400"
+                  : type === "anytls"
+                    ? "bg-teal-400"
+                    : type === "hysteria2"
+                      ? "bg-orange-400"
+                      : type === "tailscale"
+                        ? "bg-sky-400"
+                        : "bg-gray-400",
+        )}
+      />
+      <span className="min-w-0 flex-1 truncate text-fg-90 font-medium" title={name}>
+        {name}
+      </span>
+      <ProtocolBadge type={type} className="flex-shrink-0" />
+    </div>
+  );
+});
+
 /**
  * 可视化关系图组件
  * 展示代理组、节点、规则之间的关系
@@ -571,38 +603,7 @@ export function VisualGraph() {
 
         <div className="max-h-48 overflow-y-auto space-y-1 rounded-lg bg-ink/5 p-2">
           {previewNodes.slice(0, 50).map((node, idx) => (
-            <div
-              key={node.name + idx}
-              className="flex items-center gap-2 rounded-md px-2 py-1 text-[10px] hover:bg-ink/5"
-            >
-              <div
-                className={cn(
-                  "h-2 w-2 rounded-full flex-shrink-0 shadow-[0_0_0_3px_color-mix(in_oklab,var(--ink)_3%,transparent)]",
-                  node.type === "ss"
-                    ? "bg-blue-400"
-                    : node.type === "vmess"
-                      ? "bg-green-400"
-                      : node.type === "vless"
-                        ? "bg-purple-400"
-                        : node.type === "trojan"
-                          ? "bg-red-400"
-                          : node.type === "anytls"
-                            ? "bg-teal-400"
-                            : node.type === "hysteria2"
-                              ? "bg-orange-400"
-                              : node.type === "tailscale"
-                                ? "bg-sky-400"
-                                : "bg-gray-400",
-                )}
-              />
-              <span
-                className="min-w-0 flex-1 truncate text-fg-90 font-medium"
-                title={node.name}
-              >
-                {node.name}
-              </span>
-              <ProtocolBadge type={node.type} className="flex-shrink-0" />
-            </div>
+            <PreviewNodeRow key={node.name + idx} name={node.name} type={node.type} />
           ))}
           {previewNodes.length > 50 && (
             <div className="text-center text-[10px] text-fg-50 py-1">

@@ -1,6 +1,7 @@
 FROM node:24.22.1-alpine AS deps
 WORKDIR /package
-RUN apk add --no-cache openssl
+# better-sqlite3 downloads a prebuilt binary; the compiler is only used when none is available.
+RUN apk add --no-cache openssl python3 make g++
 
 COPY package.json package-lock.json ./
 COPY packages/core packages/core
@@ -61,7 +62,9 @@ ENV APP_RELEASE_VERSION=${APP_RELEASE_VERSION}
 ENV APP_BUILD_SHA=${APP_BUILD_SHA}
 ENV APP_VERSION=${APP_VERSION}
 ENV APP_VERSION_TOKEN=${APP_VERSION_TOKEN}
-RUN apk add --no-cache openssl
+ENV DATABASE_URL=file:/data/subboost.db
+# A new volume mounted at /data takes over this ownership, so the node user can write to it.
+RUN apk add --no-cache openssl && install -d -o node -g node -m 700 /data
 
 COPY --chown=node:node --from=builder /package/local/.next/standalone ./
 COPY --chown=node:node --from=production-deps /package/node_modules ./node_modules

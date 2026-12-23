@@ -8,7 +8,12 @@ import { useUserStore, type User } from "@subboost/ui/store/user-store";
 import { useUIStore } from "@subboost/ui/store/ui-store";
 import { HomeLayout } from "@subboost/ui/product/home/home-layout";
 import { useHomeActions } from "@subboost/ui/product/home/use-home-actions";
+import { isDraftUnchanged } from "@subboost/ui/product/home/unsaved-prompt";
 import { useCleanNewSubscriptionIntent } from "@subboost/ui/product/home/use-clean-new-subscription-intent";
+import {
+  useDefaultSubscription,
+  type HomeSubscriptionListItem,
+} from "@subboost/ui/product/home/use-default-subscription";
 import { useEditingSubscriptionLoader } from "@subboost/ui/product/home/use-editing-subscription-loader";
 import { useSubscriptionLink, type HomeSubscriptionAdapter } from "@subboost/ui/product/home/use-subscription-link";
 import { ProductApiAdapterProvider, type ProductApiAdapter } from "@subboost/ui/product/api-adapter";
@@ -34,6 +39,8 @@ export type HomeSurfaceAdapter = {
   interactions?: ProductInteractionAdapter;
   subscription?: HomeSubscriptionAdapter;
   loadSubscription?: (id: string) => Promise<Response>;
+  /** With it, the home page opens the default subscription of a signed-in user instead of an empty editor. */
+  listSubscriptions?: () => Promise<HomeSubscriptionListItem[]>;
   loginHref?: string;
   recordConfigDownload?: (templateId: string | null) => void;
   onAuthenticatedUserReady?: (context: { user: User }) => void;
@@ -49,40 +56,14 @@ type Props = {
 };
 
 function HomeSurfaceInner({ adapter }: Props) {
-  const {
-    nodes,
-    deletedNodeNames,
-    deletedNodes,
-    generatedYaml,
-    generatedYamlError,
-    isLoading: configLoading,
-    sources: storeSources,
-    setSources: setStoreSources,
-    parseMultipleSources,
-    clearNodes,
-    generateConfig,
-    template,
-    enabledProxyGroups,
-    hiddenProxyGroups,
-    customProxyGroups,
-    customRuleSets,
-    builtinRuleEdits,
-    moduleRuleEditWarningAccepted,
-    customRules,
-    ruleOrder,
-    dialerProxyGroups,
-    listenerPorts,
-    dnsYaml,
-    ruleProviderBaseUrl,
-    testUrl,
-    testInterval,
-    sharedHealthChecks,
-    cnIpNoResolve,
-    experimentalCnUseCnRuleSet,
-    proxyGroupNameOverrides,
-    appliedTemplateId,
-  } = useConfigStore();
-  const { user, fetchUser, clearUser } = useUserStore();
+  // Only what this component renders. The config itself is read where it is edited, shown or saved.
+  const hasGeneratedConfig = useConfigStore((state) => Boolean(state.generatedYaml) && !state.generatedYamlError);
+  const configLoading = useConfigStore((state) => state.isLoading);
+  const hasValidSources = useConfigStore((state) => state.sources.some((source) => source.content.trim()));
+  const setStoreSources = useConfigStore((state) => state.setSources);
+  const user = useUserStore((state) => state.user);
+  const fetchUser = useUserStore((state) => state.fetchUser);
+  const clearUser = useUserStore((state) => state.clearUser);
   const userId = user?.id ?? null;
   const editingSubscription = useUIStore((state) => state.editingSubscription);
   const setEditingSubscription = useUIStore((state) => state.setEditingSubscription);
@@ -98,33 +79,8 @@ function HomeSurfaceInner({ adapter }: Props) {
     fetchUser,
     clearUser,
     subscriptionAdapter: adapter?.subscription,
-    generatedYaml,
     editingSubscription,
     setEditingSubscription,
-    appliedTemplateId,
-    template,
-    storeSources,
-    nodes,
-    deletedNodeNames,
-    deletedNodes,
-    enabledProxyGroups,
-    hiddenProxyGroups,
-    customRules,
-    customProxyGroups,
-    customRuleSets,
-    builtinRuleEdits,
-    moduleRuleEditWarningAccepted,
-    ruleOrder,
-    dialerProxyGroups,
-    proxyGroupNameOverrides,
-    listenerPorts,
-    dnsYaml,
-    ruleProviderBaseUrl,
-    testUrl,
-    testInterval,
-    sharedHealthChecks,
-    cnIpNoResolve,
-    experimentalCnUseCnRuleSet,
   });
   const { setSubscriptionName, setSubscriptionUrl, setCopied } = subscription;
 
@@ -174,12 +130,21 @@ function HomeSurfaceInner({ adapter }: Props) {
     setSubscriptionUrl,
   });
 
-  const isLoadingEditingSubscription = useEditingSubscriptionLoader({
-    editSubscriptionId,
-    hasEditingSubscription: Boolean(editingSubscription),
+  const { defaultSubscriptionId, isFindingDefault, keepsEditingRecord } = useDefaultSubscription({
+    authChecked,
+    user,
+    searchParams,
+    listSubscriptions: adapter?.listSubscriptions,
+  });
+  const openSubscriptionId = editSubscriptionId ?? defaultSubscriptionId;
+
+  const isLoadingSubscription = useEditingSubscriptionLoader({
+    editSubscriptionId: openSubscriptionId,
+    hasEditingSubscription: Boolean(editingSubscription) && !keepsEditingRecord,
     userId,
     authChecked,
     loadSubscription: adapter?.loadSubscription,
+    canReplaceDraft: editSubscriptionId ? undefined : isDraftUnchanged,
     loginHref: adapter?.loginHref ?? adapter?.subscription?.loginHref,
     setCopied,
     setEditingSubscription,
@@ -188,16 +153,8 @@ function HomeSurfaceInner({ adapter }: Props) {
     setSubscriptionUrl,
   });
 
-  const { handleDownload, handleGenerate, hasValidSources } = useHomeActions({
-    generatedYaml,
-    generatedYamlError,
-    appliedTemplateId,
+  const { handleDownload, handleGenerate } = useHomeActions({
     recordConfigDownload: adapter?.recordConfigDownload,
-    storeSources,
-    nodes,
-    clearNodes,
-    parseMultipleSources,
-    generateConfig,
   });
 
   return (
@@ -206,10 +163,9 @@ function HomeSurfaceInner({ adapter }: Props) {
       user={user}
       authChecked={authChecked}
       editingSubscription={editingSubscription}
-      isLoadingEditingSubscription={isLoadingEditingSubscription}
-      editSubscriptionId={editSubscriptionId}
-      generatedYaml={generatedYaml}
-      generatedYamlError={generatedYamlError}
+      isLoadingEditingSubscription={isFindingDefault || (isLoadingSubscription && Boolean(openSubscriptionId))}
+      editSubscriptionId={openSubscriptionId ?? (keepsEditingRecord && editingSubscription ? editingSubscription.id : null)}
+      hasGeneratedConfig={hasGeneratedConfig}
       configLoading={configLoading}
       hasValidSources={hasValidSources}
       handleGenerate={handleGenerate}

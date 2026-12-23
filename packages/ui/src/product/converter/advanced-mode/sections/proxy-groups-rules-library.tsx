@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Check, Loader2, Search, X } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { Button } from "@subboost/ui/components/ui/button";
 import { Input } from "@subboost/ui/components/ui/input";
@@ -24,6 +25,7 @@ import { normalizeRuleSetPathInput } from "@subboost/core/rules/rule-model";
 import { RULE_CATEGORIES, type RuleSetInfo } from "@subboost/core/rules/metadata";
 import { useConfigStore } from "@subboost/ui/store/config-store";
 import { getGeneratedPolicyTargetContext } from "@subboost/ui/store/config-store/generated-policy-targets";
+import { selectCustomGroupsWithoutAdvanced } from "@subboost/ui/store/config-store/source-selectors";
 import { useProductInteractionAdapter } from "@subboost/ui/product/interactions";
 import { ProxyGroupsAddedRuleSets } from "./proxy-groups-added-rule-sets";
 import { getRuleDisplayName, useRulesLibrarySearch } from "./proxy-groups-rules-search";
@@ -38,8 +40,20 @@ export function ProxyGroupsRulesLibrary() {
     addModuleRules,
     customProxyGroups = [],
     proxyGroupNameOverrides = {},
-    generatedYaml,
-  } = useConfigStore();
+    policyContext,
+  } = useConfigStore(
+    useShallow((state) => ({
+      enabledProxyGroups: state.enabledProxyGroups,
+      hiddenProxyGroups: state.hiddenProxyGroups,
+      toggleProxyGroup: state.toggleProxyGroup,
+      customRuleSets: state.customRuleSets,
+      builtinRuleEdits: state.builtinRuleEdits,
+      addModuleRules: state.addModuleRules,
+      customProxyGroups: selectCustomGroupsWithoutAdvanced(state),
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      policyContext: getGeneratedPolicyTargetContext(state.generatedYaml),
+    })),
+  );
   const interactions = useProductInteractionAdapter();
 
   const [selectedRules, setSelectedRules] = React.useState<RuleSetInfo[]>([]);
@@ -71,7 +85,6 @@ export function ProxyGroupsRulesLibrary() {
     () => customProxyGroups.filter((group) => group.enabled !== false),
     [customProxyGroups],
   );
-  const policyContext = React.useMemo(() => getGeneratedPolicyTargetContext(generatedYaml), [generatedYaml]);
   const resolvePolicyTarget = React.useMemo(() => createPolicyTargetResolver(policyContext), [policyContext]);
   const literalTargetNames = React.useMemo(() => [
     ...customProxyGroups.map((group) => group.name), ...(policyContext?.availablePolicyTargets || []),

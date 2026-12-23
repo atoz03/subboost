@@ -49,15 +49,16 @@ JSON
     docker_cmd() { if [ "$1" = version ]; then printf '%s\\n' '${dockerVersion}'; fi; return 0; }
     compose() {
       case "$*" in
-        'config --services') printf 'app\\ndb\\ncron\\n' ;;
+        'config --services') printf 'app\\ncron\\n' ;;
         'config --format json') printf '%s\\n' '${composeModel(hostIp)}' ;;
+        'up -d app') printf 'unexpected-start=%s\\n' "$*"; printenv DATABASE_URL | sed 's/^/app-database=/' ;;
         pull|up*) printf 'unexpected-start=%s\\n' "$*" ;;
       esac
       return 0
     }
     wait_for_health() { return 0; }
     main
-    grep -E '^(APP_URL|SUBBOOST_PORT|SUBBOOST_BIND_ADDRESS)=' "$SUBBOOST_HOME/.env"
+    grep -E '^(APP_URL|DATABASE_URL|SUBBOOST_PORT|SUBBOOST_BIND_ADDRESS)=' "$SUBBOOST_HOME/.env"
   `);
 }
 
@@ -89,10 +90,7 @@ JSON
     cat > "$SUBBOOST_HOME/.env" <<ENV
 SUBBOOST_RELEASE_URL=$release_url
 SUBBOOST_IMAGE=old-image
-POSTGRES_DB=subboost
-POSTGRES_USER=subboost
-POSTGRES_PASSWORD=password
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 CRON_SECRET=cron
@@ -116,17 +114,16 @@ ENV
           return 0 ;;
         compose)
           case "$*" in
-            *' config --services') printf 'app\\ndb\\ncron\\n' ;;
+            *' config --services') printf 'app\\ncron\\n' ;;
             *' config --format json')
               case "$*" in
                 *candidate-compose.yml*) printf '%s\\n' '${composeModel(hostIp, candidatePort)}' ;;
                 *) printf '%s\\n' '${composeModel(oldHost, oldPort)}' ;;
               esac ;;
             *' ps -q app') printf 'app-id\\n' ;;
-            *' ps -q db') printf 'db-id\\n' ;;
             *' ps -q cron') printf 'cron-id\\n' ;;
-            *'pg_dump -Fc'*) printf 'custom-dump' ;;
-            *'pg_restore --list'*) cat >/dev/null ;;
+            *' app node -e '*' backup') printf 'snapshot' ;;
+            *' app node -e '*' verify') cat >/dev/null ;;
           esac
           return 0 ;;
       esac
@@ -163,6 +160,15 @@ describe("self-host access and temporary workspace", () => {
     expect(result.stdout).toContain("SUBBOOST_BIND_ADDRESS=127.0.0.1");
     expect(result.stdout).toContain("APP_URL=http://127.0.0.1:31000");
     expect(result.stdout).toContain("ssh -L 31000:127.0.0.1:31000");
+  }, shellTimeout(20_000));
+
+  it("always keeps the database on the data volume, whatever the caller's environment says", () => {
+    const result = installScenario("export DATABASE_URL=postgresql://admin:other-project@db/other");
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("DATABASE_URL=file:/data/subboost.db\n");
+    // Compose prefers exported variables to the .env file.
+    expect(result.stdout).toContain("app-database=file:/data/subboost.db\n");
+    expect(result.stdout).not.toContain("other-project");
   }, shellTimeout(20_000));
 
   it("uses the configured HTTPS proxy URL without appending the internal port", () => {
@@ -334,7 +340,7 @@ describe("self-host access and temporary workspace", () => {
           cwd: publicRoot,
           input: file,
           encoding: "utf8",
-          env: { ...process.env, SUBBOOST_BIND_ADDRESS: "127.0.0.1", SUBBOOST_PORT: "31000", SUBBOOST_IMAGE: "fixture", POSTGRES_DB: "fixture", POSTGRES_USER: "fixture", POSTGRES_PASSWORD: "fixture", DATABASE_URL: "postgresql://fixture", ENCRYPTION_KEY: "fixture", JWT_SECRET: "fixture", CRON_SECRET: "fixture", LOCAL_SETUP_TOKEN: "fixture", APP_URL: "http://127.0.0.1:31000", TRUST_PROXY_HEADERS: "false" },
+          env: { ...process.env, SUBBOOST_BIND_ADDRESS: "127.0.0.1", SUBBOOST_PORT: "31000", SUBBOOST_IMAGE: "fixture", DATABASE_URL: "file:/data/fixture.db", ENCRYPTION_KEY: "fixture", JWT_SECRET: "fixture", CRON_SECRET: "fixture", LOCAL_SETUP_TOKEN: "fixture", APP_URL: "http://127.0.0.1:31000", TRUST_PROXY_HEADERS: "false" },
         });
         expect(resolved.status, resolved.stderr).toBe(0);
         const encoded = Buffer.from(resolved.stdout).toString("base64");

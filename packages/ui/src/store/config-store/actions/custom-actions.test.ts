@@ -233,10 +233,14 @@ describe("custom config-store actions", () => {
       ruleOrder: ["custom-rule:disabled-target", "custom-rule:active-target"],
     });
 
+    const { ruleOrder } = getState();
+
     actions.updateCustomProxyGroup("custom-1", { enabled: false });
 
     expect(getState().ruleOrder).toEqual(["custom-rule:disabled-target", "custom-rule:active-target"]);
     actions.updateCustomProxyGroup("custom-1", { enabled: true });
     expect(getState().ruleOrder).toEqual(["custom-rule:disabled-target", "custom-rule:active-target"]);
+    // The same array, so that the rule list does not render again.
+    expect(getState().ruleOrder).toBe(ruleOrder);
   });
 });

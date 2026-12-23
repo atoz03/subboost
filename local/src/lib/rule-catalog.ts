@@ -8,5 +8,4 @@ export const localRuleCatalogService = createRuleCatalogService({
 });
 
 export const searchRules = localRuleCatalogService.searchRules;
-export const refreshRuleIndex = localRuleCatalogService.refreshRuleIndex;
 export const getCnRuleCandidateDiscovery = localRuleCatalogService.getCnRuleCandidateDiscovery;

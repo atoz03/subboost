@@ -1,3 +1,4 @@
+import { shallow } from "zustand/shallow";
 import type { BuiltinRuleEdits, CustomProxyGroup, CustomRule } from "@subboost/core/types/config";
 import {
   createCustomRuleId,
@@ -39,7 +40,7 @@ type NormalizeRuleOrderState = {
 };
 
 function normalizeRuleOrderForState(state: NormalizeRuleOrderState): string[] {
-  return normalizePersistedRuleOrder({
+  const next = normalizePersistedRuleOrder({
     enabledModules: state.enabledProxyGroups,
     customProxyGroups: state.customProxyGroups,
     customRules: state.customRules,
@@ -51,6 +52,8 @@ function normalizeRuleOrderForState(state: NormalizeRuleOrderState): string[] {
     ruleOrder: state.ruleOrder,
     ...getGeneratedPolicyTargetContext(state.generatedYaml),
   });
+  // Most group edits keep the order. A new array would render the whole rule list again.
+  return shallow(next, state.ruleOrder) ? state.ruleOrder : next;
 }
 
 function retargetBuiltinRuleEdits(edits: BuiltinRuleEdits, from: string, to: string): BuiltinRuleEdits {
@@ -230,7 +233,7 @@ export function createCustomActions(
       });
     },
 
-    updateCustomProxyGroup: (id: string, group: Partial<CustomProxyGroup>) => {
+    updateCustomProxyGroup: (id, group, options) => {
       setAndGenerateConfig((state) => {
         const prevGroup = state.customProxyGroups.find((g) => g.id === id);
         const prevName = typeof prevGroup?.name === "string" ? prevGroup.name : "";
@@ -272,7 +275,7 @@ export function createCustomActions(
             builtinRuleEdits: nextBuiltinRuleEdits,
           }),
         };
-      });
+      }, options);
     },
   };
 }

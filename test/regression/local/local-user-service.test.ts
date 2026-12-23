@@ -14,7 +14,6 @@ const mocks = vi.hoisted(() => ({
     },
   },
   transaction: {
-    $queryRaw: vi.fn(),
     localAdmin: {
       count: vi.fn(),
       create: vi.fn(),
@@ -65,7 +64,7 @@ describe("local user service", () => {
         createdAt: new Date("2026-01-01T00:00:00.000Z"),
         updatedAt: new Date("2026-01-02T00:00:00.000Z"),
         lastLoginAt: null,
-        _count: { subscriptions: 2, templates: 3 },
+        _count: { subscriptions: 2 },
       },
       {
         id: "user-2",
@@ -73,17 +72,17 @@ describe("local user service", () => {
         createdAt: new Date("2026-02-01T00:00:00.000Z"),
         updatedAt: new Date("2026-02-02T00:00:00.000Z"),
         lastLoginAt: new Date("2026-02-03T00:00:00.000Z"),
-        _count: { subscriptions: 0, templates: 1 },
+        _count: { subscriptions: 0 },
       },
     ]);
 
     await expect(listLocalUsers()).resolves.toEqual([
-      expect.objectContaining({ id: "user-1", lastLoginAt: null, subscriptionCount: 2, templateCount: 3 }),
+      expect.objectContaining({ id: "user-1", lastLoginAt: null, subscriptionCount: 2 }),
       expect.objectContaining({ id: "user-2", lastLoginAt: "2026-02-03T00:00:00.000Z" }),
     ]);
   });
 
-  it("validates initial administrator input and serializes initialization", async () => {
+  it("validates initial administrator input and creates the account only once", async () => {
     for (const body of [null, [], "bad"]) {
       await expect(createInitialAdmin(body)).rejects.toThrow("请求体无效");
     }
@@ -100,7 +99,6 @@ describe("local user service", () => {
       passwordConfirm: validPassword,
     })).resolves.toEqual({ id: "user-1", username: "alice" });
     expect(mocks.hash).toHaveBeenCalledWith(validPassword, 12);
-    expect(mocks.transaction.$queryRaw).toHaveBeenCalledTimes(1);
     expect(mocks.transaction.localAdmin.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ username: "alice", passwordHash: "new-hash", lastLoginAt: expect.any(Date) }),
     }));

@@ -8,7 +8,8 @@ import { setCsrfToken, withCsrfHeaders } from "@subboost/ui/lib/csrf";
 export interface UserQuota {
   maxSubscriptions: number;
   maxNodesPerSubscription: number;
-  maxCustomTemplates: number;
+  /** Missing when the host app has no custom template library. */
+  maxCustomTemplates?: number;
   maxImportSourcesPerType: number;
   canUseSubscriptionLink: boolean;
 }
@@ -38,7 +39,8 @@ export interface User {
   accounts?: Array<{ provider: string; providerAccountId: string }>;
   quota: UserQuota;
   subscriptionCount: number;
-  templateCount: number;
+  /** Missing when the host app has no custom template library. */
+  templateCount?: number;
 }
 
 type AuthSnapshot = {

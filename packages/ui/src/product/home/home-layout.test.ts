@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   links: [] as any[],
   quickMode: undefined as any,
   subscriptionDialog: undefined as any,
-  yamlHighlight: undefined as any,
   interactions: {
     modeChanged: vi.fn(),
   },
@@ -48,7 +47,6 @@ vi.mock("next/link", () => ({
 }));
 
 vi.mock("lucide-react", () => ({
-  AlertTriangle: () => React.createElement("span", null, "alert-icon"),
   Download: () => React.createElement("span", null, "download-icon"),
   ExternalLink: () => React.createElement("span", null, "external-icon"),
   Eye: () => React.createElement("span", null, "eye-icon"),
@@ -103,11 +101,8 @@ vi.mock("@subboost/ui/product/preview/visual-graph", () => ({
   VisualGraph: () => React.createElement("div", null, "visual-graph"),
 }));
 
-vi.mock("@subboost/ui/product/preview/diff-highlight", () => ({
-  YamlHighlight: (props: any) => {
-    mocks.yamlHighlight = props;
-    return React.createElement("pre", null, props.content);
-  },
+vi.mock("@subboost/ui/product/preview/generated-yaml-preview", () => ({
+  GeneratedYamlPreview: () => React.createElement("pre", null, "yaml-preview"),
 }));
 
 vi.mock("@subboost/ui/product/home/subscription-link-dialog", () => ({
@@ -162,8 +157,7 @@ const baseProps = {
   editingSubscription: null,
   isLoadingEditingSubscription: false,
   editSubscriptionId: null,
-  generatedYaml: "",
-  generatedYamlError: null,
+  hasGeneratedConfig: false,
   configLoading: false,
   hasValidSources: false,
   handleGenerate: vi.fn(),
@@ -179,7 +173,6 @@ describe("HomeLayout", () => {
     mocks.links = [];
     mocks.quickMode = undefined;
     mocks.subscriptionDialog = undefined;
-    mocks.yamlHighlight = undefined;
     vi.stubGlobal("window", { location: { href: "" } });
   });
 
@@ -206,7 +199,8 @@ describe("HomeLayout", () => {
     expect(html).toContain("quick-mode");
     expect(html).toContain("advanced-mode");
     expect(html).toContain("visual-graph");
-    expect(html).toContain("# 请先添加订阅或节点");
+    expect(html).toContain("yaml-preview");
+    expect(html).not.toContain("加载订阅中");
     expect(html).toContain("AI 助手施工中");
     expect(html).toContain("notice-slot");
     expect(html).toContain("save-requirement-slot");
@@ -228,7 +222,16 @@ describe("HomeLayout", () => {
     });
   });
 
-  it("wires advanced edit actions, config transfer actions, and YAML preview", () => {
+  it("shows that a subscription is loading before it is known which one opens", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(HomeLayout, { ...baseProps, isLoadingEditingSubscription: true, editSubscriptionId: null })
+    );
+
+    expect(html).toContain("加载订阅中");
+    expect(mocks.tabs[0]).toMatchObject({ value: "quick" });
+  });
+
+  it("wires advanced edit actions and config transfer actions", () => {
     const handleGenerate = vi.fn();
     const handleDownload = vi.fn();
     const onConfigImport = vi.fn();
@@ -254,8 +257,7 @@ describe("HomeLayout", () => {
         },
         isLoadingEditingSubscription: true,
         editSubscriptionId: "sub-1",
-        generatedYaml: "mixed-port: 7890",
-        generatedYamlError: null,
+        hasGeneratedConfig: true,
         configLoading: true,
         hasValidSources: true,
         handleGenerate,
@@ -269,8 +271,9 @@ describe("HomeLayout", () => {
     expect(mocks.tabs[0]).toMatchObject({ value: "advanced" });
     mocks.tabs[0].onValueChange("quick");
     expect(mocks.interactions.modeChanged).toHaveBeenCalledWith({ mode: "quick" });
-    expect(mocks.yamlHighlight).toMatchObject({ content: "mixed-port: 7890" });
 
+    expect(mocks.buttons[3]).toMatchObject({ disabled: false });
+    expect(mocks.buttons[4]).toMatchObject({ disabled: false });
     mocks.buttons[0].onClick();
     mocks.buttons[1].onClick();
     mocks.buttons[2].onClick();
@@ -295,21 +298,6 @@ describe("HomeLayout", () => {
         requireIntegerHours: true,
       },
     });
-  });
-
-  it("renders generated YAML errors instead of the preview highlighter", () => {
-    const html = renderToStaticMarkup(
-      React.createElement(HomeLayout, {
-        ...baseProps,
-        generatedYaml: "bad yaml",
-        generatedYamlError: "dns is invalid",
-        hasValidSources: true,
-      })
-    );
-
-    expect(html).toContain("基础和 DNS 配置有错误");
-    expect(html).toContain("dns is invalid");
-    expect(mocks.yamlHighlight).toBeUndefined();
   });
 
   it("pads the configuration scroll panes inside negative card gutters so focus rings are not clipped", () => {

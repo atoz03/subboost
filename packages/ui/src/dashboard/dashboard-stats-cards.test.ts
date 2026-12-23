@@ -45,6 +45,22 @@ describe("DashboardStatsCards", () => {
     expect(html).toContain("2");
   });
 
+  it("leaves out the template quota when the app has no template library", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(DashboardStatsCards, {
+        subscriptionCount: 2,
+        user: {
+          quota: { maxSubscriptions: 5, maxNodesPerSubscription: 120, maxImportSourcesPerType: 2 },
+        },
+      })
+    );
+
+    expect(html).toContain("订阅配额");
+    expect(html).toContain("导入源配额");
+    expect(html).not.toContain("模板配额");
+    expect(html).toContain("md:grid-cols-3");
+  });
+
   it("renders unlimited import-source quota for admins or very high quotas", () => {
     const adminHtml = renderToStaticMarkup(
       React.createElement(DashboardStatsCards, {

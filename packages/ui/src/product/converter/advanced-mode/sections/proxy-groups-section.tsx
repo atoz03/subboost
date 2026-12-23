@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Layers } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { PROXY_GROUP_MODULES } from "@subboost/core/generator/proxy-groups";
 import { useConfigStore } from "@subboost/ui/store/config-store";
@@ -15,7 +16,12 @@ export function ProxyGroupsSection({
   isExpanded: boolean;
   onToggle: () => void;
 }) {
-  const { enabledProxyGroups, hiddenProxyGroups } = useConfigStore();
+  const { enabledProxyGroups, hiddenProxyGroups } = useConfigStore(
+    useShallow((state) => ({
+      enabledProxyGroups: state.enabledProxyGroups,
+      hiddenProxyGroups: state.hiddenProxyGroups,
+    })),
+  );
   const hiddenIds = new Set(hiddenProxyGroups);
   const enabledCount = enabledProxyGroups.filter((id) => !hiddenIds.has(id)).length;
   const totalCount = PROXY_GROUP_MODULES.filter((module) => !hiddenIds.has(module.id)).length;

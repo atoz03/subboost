@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Plus, X } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { getSourceTypeLabel } from "@subboost/ui/product/converter/source-type-info";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { Button } from "@subboost/ui/components/ui/button";
@@ -25,7 +26,8 @@ import type {
   ProxyGroupMemberRef,
 } from "@subboost/core/types/config";
 import type { ParsedNode } from "@subboost/core/types/node";
-import { useConfigStore } from "@subboost/ui/store/config-store";
+import { useConfigStore, type ConfigEditOptions } from "@subboost/ui/store/config-store";
+import { createSourcesSelector } from "@subboost/ui/store/config-store/source-selectors";
 import {
   buildAddAllMembersPatch,
   buildRemoveAllMembersPatch,
@@ -121,6 +123,84 @@ function DragHandle() {
   );
 }
 
+type MemberHandlers = {
+  startDragging: (key: string) => void;
+  dropOn: (key: string) => void;
+  endDragging: () => void;
+  disable: (member: ResolvedMember) => void;
+  enable: (member: ResolvedMember) => void;
+};
+
+type MemberRowProps = {
+  member: ResolvedMember;
+  isDragging?: boolean;
+  handlers: React.RefObject<MemberHandlers>;
+};
+
+/**
+ * A group often has a hundred members, and all of them are resolved again on every edit. A row depends on
+ * the key and the name only, and it calls the handlers through a ref, so most edits leave the rows alone.
+ */
+function isSameMemberRow(left: MemberRowProps, right: MemberRowProps): boolean {
+  return left.member.key === right.member.key && left.member.name === right.member.name &&
+    left.isDragging === right.isDragging && left.handlers === right.handlers;
+}
+
+const IncludedMemberRow = React.memo(function IncludedMemberRow({ member, isDragging, handlers }: MemberRowProps) {
+  return (
+    <div
+      role="listitem"
+      draggable
+      onDragStart={() => handlers.current.startDragging(member.key)}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={() => handlers.current.dropOn(member.key)}
+      onDragEnd={() => handlers.current.endDragging()}
+      className={cn(
+        "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded border border-ink/10 bg-ink/[0.04] px-2 py-1.5 text-xs",
+        isDragging && "opacity-50",
+      )}
+    >
+      <span className="flex h-5 w-4 cursor-grab items-center justify-center">
+        <DragHandle />
+      </span>
+      <div className="min-w-0">
+        <div className="truncate text-fg-75" title={memberLabel(member)}>
+          {memberLabel(member)}
+        </div>
+        <div className="text-[10px] text-fg-35">{memberKindLabel(member)}</div>
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 text-fg-35 hover:text-red-300"
+        title="排除"
+        onClick={() => handlers.current.disable(member)}
+      >
+        <X className="h-3.5 w-3.5" />
+      </Button>
+    </div>
+  );
+}, isSameMemberRow);
+
+const ExcludedMemberButton = React.memo(function ExcludedMemberButton({ member, handlers }: MemberRowProps) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="h-auto max-w-full gap-1 rounded px-2 py-1 text-[10px] text-fg-55 hover:border-emerald-400/30 hover:bg-emerald-500/10 hover:text-emerald-100"
+      title={memberLabel(member)}
+      onClick={() => handlers.current.enable(member)}
+    >
+      <Plus className="h-3 w-3" />
+      <span className="truncate">{memberLabel(member)}</span>
+    </Button>
+  );
+}, isSameMemberRow);
+
+const selectSourceLabels = createSourcesSelector("id", "type", "formNodeSource", "tag", "lastParsedTag");
+
 const ADVANCED_PANEL_TITLE_CLASS = "mb-2 block text-[11px] font-medium text-fg-50";
 const ADVANCED_PANEL_TITLE_ROW_CLASS = "mb-2 flex min-h-5 items-center gap-2";
 
@@ -133,7 +213,7 @@ export function ProxyGroupAdvancedPanel({
 }: {
   target: AdvancedTarget;
   advanced: ProxyGroupAdvancedConfig;
-  onChange: (patch: Partial<ProxyGroupAdvancedConfig>) => void;
+  onChange: (patch: Partial<ProxyGroupAdvancedConfig>, options?: ConfigEditOptions) => void;
   rulesCount: number;
   rulesContent: React.ReactNode;
 }) {
@@ -150,7 +230,22 @@ export function ProxyGroupAdvancedPanel({
     testUrl,
     testInterval,
     ruleProviderBaseUrl,
-  } = useConfigStore();
+  } = useConfigStore(
+    useShallow((state) => ({
+      nodes: state.nodes,
+      nodeNameFilter: state.nodeNameFilter,
+      sources: selectSourceLabels(state),
+      enabledProxyGroups: state.enabledProxyGroups,
+      customProxyGroups: state.customProxyGroups,
+      customRuleSets: state.customRuleSets,
+      proxyGroupAdvanced: state.proxyGroupAdvanced,
+      builtinRuleEdits: state.builtinRuleEdits,
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      testUrl: state.testUrl,
+      testInterval: state.testInterval,
+      ruleProviderBaseUrl: state.ruleProviderBaseUrl,
+    })),
+  );
   const [draggingKey, setDraggingKey] = React.useState<string | null>(null);
   const effectiveNodes = React.useMemo(
     () => resolveNodeNameFilter(nodes, nodeNameFilter).effectiveNodes,
@@ -329,20 +424,17 @@ export function ProxyGroupAdvancedPanel({
       }));
   }, [activeNodes, sources]);
 
-  const moveMember = React.useCallback(
-    (fromKey: string, toKey: string) => {
-      if (fromKey === toKey) return;
-      const current = includedMembers.map((member) => member.ref);
-      const from = current.findIndex((member) => getProxyGroupMemberKey(member) === fromKey);
-      const to = current.findIndex((member) => getProxyGroupMemberKey(member) === toKey);
-      if (from < 0 || to < 0) return;
-      const next = [...current];
-      const [item] = next.splice(from, 1);
-      next.splice(to, 0, item);
-      onChange({ memberOrder: preserveFilteredMemberOrder(next) });
-    },
-    [includedMembers, onChange, preserveFilteredMemberOrder],
-  );
+  const moveMember = (fromKey: string, toKey: string) => {
+    if (fromKey === toKey) return;
+    const current = includedMembers.map((member) => member.ref);
+    const from = current.findIndex((member) => getProxyGroupMemberKey(member) === fromKey);
+    const to = current.findIndex((member) => getProxyGroupMemberKey(member) === toKey);
+    if (from < 0 || to < 0) return;
+    const next = [...current];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    onChange({ memberOrder: preserveFilteredMemberOrder(next) });
+  };
 
   const sourceIds = normalizeList(advanced.sourceIds);
   const regions = normalizeList(advanced.regions);
@@ -352,35 +444,32 @@ export function ProxyGroupAdvancedPanel({
   const hasMemberOverrides =
     extraRefs.length > 0 || excludedRefs.length > 0 || memberOrderRefs.length > 0;
 
-  const disableMember = React.useCallback(
-    (member: ResolvedMember) => {
+  const memberHandlers: MemberHandlers = {
+    startDragging: setDraggingKey,
+    dropOn: (key) => {
+      if (draggingKey) moveMember(draggingKey, key);
+      setDraggingKey(null);
+    },
+    endDragging: () => setDraggingKey(null),
+    disable: (member) =>
       onChange({
         extraMembers: withoutMember(extraRefs, member.key),
         excludedMembers: withMember(excludedRefs, member.ref),
         memberOrder: withoutMember(advanced.memberOrder, member.key),
-      });
-    },
-    [advanced.memberOrder, excludedRefs, extraRefs, onChange],
-  );
-
-  const enableMember = React.useCallback(
-    (member: ResolvedMember) => {
+      }),
+    enable: (member) =>
       onChange({
         extraMembers: withMember(extraRefs, member.ref),
         excludedMembers: withoutMember(excludedRefs, member.key),
         memberOrder: preserveFilteredMemberOrder(
           insertMemberAfterProtected(includedMembers, member.ref),
         ),
-      });
-    },
-    [
-      excludedRefs,
-      extraRefs,
-      includedMembers,
-      onChange,
-      preserveFilteredMemberOrder,
-    ],
-  );
+      }),
+  };
+  const latestMemberHandlers = React.useRef(memberHandlers);
+  React.useLayoutEffect(() => {
+    latestMemberHandlers.current = memberHandlers;
+  });
 
   const addAllNodes = React.useCallback(() => {
     const patch = buildAddAllMembersPatch({
@@ -511,7 +600,7 @@ export function ProxyGroupAdvancedPanel({
           >
             <Input
               value={advanced.includeRegex ?? ""}
-              onChange={(event) => onChange({ includeRegex: event.target.value })}
+              onChange={(event) => onChange({ includeRegex: event.target.value }, { typing: true })}
               placeholder="例如: IEPL|专线|家宽"
               className="h-8 border-ink/10 bg-ink/5 text-xs"
             />
@@ -521,7 +610,7 @@ export function ProxyGroupAdvancedPanel({
           >
             <Input
               value={advanced.excludeRegex ?? ""}
-              onChange={(event) => onChange({ excludeRegex: event.target.value })}
+              onChange={(event) => onChange({ excludeRegex: event.target.value }, { typing: true })}
               placeholder="例如: 测试|过期"
               className="h-8 border-ink/10 bg-ink/5 text-xs"
             />
@@ -550,42 +639,12 @@ export function ProxyGroupAdvancedPanel({
         ) : (
           <div role="list" className="max-h-52 space-y-1 overflow-y-auto pr-1 custom-scrollbar">
             {includedMembers.map((member) => (
-              <div
+              <IncludedMemberRow
                 key={member.key}
-                role="listitem"
-                draggable
-                onDragStart={() => setDraggingKey(member.key)}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={() => {
-                  if (draggingKey) moveMember(draggingKey, member.key);
-                  setDraggingKey(null);
-                }}
-                onDragEnd={() => setDraggingKey(null)}
-                className={cn(
-                  "grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded border border-ink/10 bg-ink/[0.04] px-2 py-1.5 text-xs",
-                  draggingKey === member.key && "opacity-50",
-                )}
-              >
-                <span className="flex h-5 w-4 cursor-grab items-center justify-center">
-                  <DragHandle />
-                </span>
-                <div className="min-w-0">
-                  <div className="truncate text-fg-75" title={memberLabel(member)}>
-                    {memberLabel(member)}
-                  </div>
-                  <div className="text-[10px] text-fg-35">{memberKindLabel(member)}</div>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-2 text-fg-35 hover:text-red-300"
-                  title="排除"
-                  onClick={() => disableMember(member)}
-                >
-                  <X className="h-3.5 w-3.5" />
-                </Button>
-              </div>
+                member={member}
+                isDragging={draggingKey === member.key}
+                handlers={latestMemberHandlers}
+              />
             ))}
           </div>
         )}
@@ -604,22 +663,9 @@ export function ProxyGroupAdvancedPanel({
             <div className="text-[11px] text-fg-35">暂无未启用成员</div>
           ) : (
             <div className="max-h-52 overflow-y-auto pr-1 custom-scrollbar flex flex-wrap gap-1.5">
-              {excludedMembers.map((member) => {
-                return (
-                  <Button
-                    key={member.key}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="h-auto max-w-full gap-1 rounded px-2 py-1 text-[10px] text-fg-55 hover:border-emerald-400/30 hover:bg-emerald-500/10 hover:text-emerald-100"
-                    title={memberLabel(member)}
-                    onClick={() => enableMember(member)}
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span className="truncate">{memberLabel(member)}</span>
-                  </Button>
-                );
-              })}
+              {excludedMembers.map((member) => (
+                <ExcludedMemberButton key={member.key} member={member} handlers={latestMemberHandlers} />
+              ))}
             </div>
           )}
         </div>

@@ -94,7 +94,8 @@ vi.mock("@subboost/ui/components/ui/dropdown-menu", () => ({
   DropdownMenuTrigger: (props: any) => React.createElement("span", props, props.children),
 }));
 vi.mock("@subboost/ui/components/ui/toaster", () => ({ toast: mocks.toast }));
-vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: () => mocks.store }));
+vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: (selector: any) => selector(mocks.store) }));
+vi.mock("zustand/react/shallow", () => ({ useShallow: (selector: any) => selector }));
 vi.mock("@subboost/ui/product/converter/advanced-mode/sections/proxy-groups-custom-groups-panel", () => ({
   ProxyGroupsCustomGroupsPanel: () => React.createElement("div", { "data-panel": "custom-groups" }),
 }));

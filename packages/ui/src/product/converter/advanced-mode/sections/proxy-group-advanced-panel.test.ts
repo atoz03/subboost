@@ -49,7 +49,7 @@ vi.mock("@subboost/ui/lib/utils", () => ({
 }));
 
 vi.mock("@subboost/ui/store/config-store", () => ({
-  useConfigStore: () => mocks.store,
+  useConfigStore: (selector: any) => selector(mocks.store),
 }));
 
 import {
@@ -161,7 +161,7 @@ describe("ProxyGroupAdvancedPanel", () => {
     const excludeButton = mocks.buttons.find((button) => button.title === "排除");
     excludeButton.onClick();
 
-    expect(onChange).toHaveBeenCalledWith({ includeRegex: "IEPL" });
+    expect(onChange).toHaveBeenCalledWith({ includeRegex: "IEPL" }, { typing: true });
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         excludedMembers: [expect.objectContaining({ kind: expect.any(String) })],

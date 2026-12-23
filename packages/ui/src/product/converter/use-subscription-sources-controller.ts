@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useShallow } from "zustand/react/shallow";
 import { DEFAULT_NODE_NAME_TEMPLATE, formatNodeNameFromTemplate } from "@subboost/core/node-name-template";
 import { normalizeSubscriptionImportErrorInfo } from "@subboost/core/subscription/import-error";
 import { EMPTY_FORM_NODE_SOURCE } from "@subboost/core/subscription/form-node-source";
@@ -76,7 +77,15 @@ function collectTailscaleStateDirs(nodes: ParsedNode[], excludeSourceId?: string
 }
 
 export function useSubscriptionSourcesController({ mode }: Options) {
-  const { nodes, parseErrors, sources, setSources, parseSingleSource } = useConfigStore();
+  const { nodes, parseErrors, sources, setSources, parseSingleSource } = useConfigStore(
+    useShallow((state) => ({
+      nodes: state.nodes,
+      parseErrors: state.parseErrors,
+      sources: state.sources,
+      setSources: state.setSources,
+      parseSingleSource: state.parseSingleSource,
+    })),
+  );
   const { user } = useUserStore();
   const interactions = useProductInteractionAdapter();
 

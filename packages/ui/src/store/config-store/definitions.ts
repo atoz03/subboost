@@ -244,6 +244,11 @@ export interface ConfigState {
   historyIndex: number;
 }
 
+export type ConfigEditOptions = {
+  /** The edit is one keystroke in a text field: it is stored at once, the configuration follows when typing pauses. */
+  typing?: boolean;
+};
+
 export interface ConfigActions {
   // 订阅源操作
   setSources: (sources: SubscriptionSource[]) => void;
@@ -277,13 +282,13 @@ export interface ConfigActions {
   // 自定义分流组
   addCustomProxyGroup: (group: Omit<CustomProxyGroup, "id">) => void;
   removeCustomProxyGroup: (id: string) => void;
-  updateCustomProxyGroup: (id: string, group: Partial<CustomProxyGroup>) => void;
+  updateCustomProxyGroup: (id: string, group: Partial<CustomProxyGroup>, options?: ConfigEditOptions) => void;
 
   // 代理组顺序
   setProxyGroupOrder: (order: string[]) => void;
 
   // 分流组高级配置
-  updateProxyGroupAdvanced: (moduleId: string, patch: Partial<ProxyGroupAdvancedConfig>) => void;
+  updateProxyGroupAdvanced: (moduleId: string, patch: Partial<ProxyGroupAdvancedConfig>, options?: ConfigEditOptions) => void;
 
   // 规则集与内置规则编辑
   addModuleRules: (moduleId: ProxyGroupRuleTarget, rules: RuleSetDraft[]) => void;
@@ -313,7 +318,7 @@ export interface ConfigActions {
   removeNodeFromDialerGroup: (groupId: string, nodeName: string, isRelay: boolean) => void;
 
   // DNS
-  setDnsYaml: (yaml: string) => void;
+  setDnsYaml: (yaml: string, options?: ConfigEditOptions) => void;
 
   // 其他设置
   setMixedPort: (port: number) => void;

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { isCleanNewSubscriptionIntent } from "@subboost/ui/product/subscription/home-url-intent";
 import { useConfigStore } from "@subboost/ui/store/config-store";
+import { markDraftSaved } from "./unsaved-prompt";
 
 type Options = {
   authChecked: boolean;
@@ -34,6 +35,7 @@ export function useCleanNewSubscriptionIntent({
     handledNewSubscriptionIntentRef.current = true;
     useConfigStore.getState().reset();
     useConfigStore.getState().generateConfig();
+    markDraftSaved();
     setEditingSubscription(null);
     setSubscriptionName("");
     setSubscriptionUrl("");

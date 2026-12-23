@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   computeGeneratedYamlResult: vi.fn(),
@@ -62,6 +62,65 @@ describe("useConfigStore", () => {
       generatedYamlError: "bad yaml",
     });
   }, 15_000);
+
+  describe("while typing", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("stores every key at once and generates once after a pause", async () => {
+      const { useConfigStore } = await loadStore();
+      vi.useFakeTimers();
+
+      for (const text of ["d", "dn", "dns"]) {
+        vi.advanceTimersByTime(200);
+        useConfigStore.getState().setDnsYaml(text, { typing: true });
+        expect(useConfigStore.getState()).toMatchObject({ dnsYaml: text, generatedYaml: "" });
+      }
+      expect(mocks.computeGeneratedYamlResult).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1000);
+      expect(mocks.computeGeneratedYamlResult).toHaveBeenCalledTimes(1);
+      expect(useConfigStore.getState().generatedYaml).toBe("yaml:dns");
+    });
+
+    it("covers the filters of built-in and custom groups", async () => {
+      const { useConfigStore } = await loadStore();
+      const state = useConfigStore.getState();
+      state.addCustomProxyGroup({ name: "Media", emoji: "", groupType: "select" });
+      const groupId = useConfigStore.getState().customProxyGroups[0].id;
+      mocks.computeGeneratedYamlResult.mockClear();
+      vi.useFakeTimers();
+
+      state.updateProxyGroupAdvanced("auto", { includeRegex: "HK" }, { typing: true });
+      state.updateCustomProxyGroup(groupId, { advanced: { excludeRegex: "US" } }, { typing: true });
+
+      expect(useConfigStore.getState().proxyGroupAdvanced.auto).toEqual({ includeRegex: "HK" });
+      expect(useConfigStore.getState().customProxyGroups[0].advanced).toEqual({ excludeRegex: "US" });
+      expect(mocks.computeGeneratedYamlResult).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(250);
+      expect(mocks.computeGeneratedYamlResult).toHaveBeenCalledTimes(1);
+    });
+
+    it("catches up before another edit, which may look up names in the generated configuration", async () => {
+      const { useConfigStore } = await loadStore();
+      const generatedYamlAtEdit: string[] = [];
+      mocks.computeGeneratedYamlResult.mockImplementation((state: any) => {
+        generatedYamlAtEdit.push(state.generatedYaml);
+        return { yaml: `yaml:${state.dnsYaml}:${state.mixedPort}`, error: null };
+      });
+      vi.useFakeTimers();
+      useConfigStore.getState().setMixedPort(1);
+
+      useConfigStore.getState().setDnsYaml("typed", { typing: true });
+      useConfigStore.getState().setMixedPort(2);
+      expect(generatedYamlAtEdit.at(-1)).toBe("yaml:typed:1");
+      expect(useConfigStore.getState().generatedYaml).toBe("yaml:typed:2");
+
+      vi.advanceTimersByTime(1000);
+      expect(mocks.computeGeneratedYamlResult).toHaveBeenCalledTimes(3);
+    });
+  });
 
   it("switches config draft storage scopes and regenerates restored drafts", async () => {
     const storage = createMemoryStorage({

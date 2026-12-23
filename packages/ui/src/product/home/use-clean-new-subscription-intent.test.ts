@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   isCleanNewSubscriptionIntent: vi.fn(),
   reset: vi.fn(),
   generateConfig: vi.fn(),
+  markDraftSaved: vi.fn(),
 }));
 
 const refState = vi.hoisted(() => ({
@@ -34,6 +35,8 @@ vi.mock("@subboost/ui/store/config-store", () => ({
   },
 }));
 
+vi.mock("./unsaved-prompt", () => ({ markDraftSaved: mocks.markDraftSaved }));
+
 import { useCleanNewSubscriptionIntent } from "./use-clean-new-subscription-intent";
 
 function useCleanIntentHook(overrides: Partial<Parameters<typeof useCleanNewSubscriptionIntent>[0]> = {}) {
@@ -62,6 +65,8 @@ describe("useCleanNewSubscriptionIntent", () => {
 
     expect(mocks.reset).toHaveBeenCalled();
     expect(mocks.generateConfig).toHaveBeenCalled();
+    // The clean start is the point changes are measured from.
+    expect(mocks.markDraftSaved).toHaveBeenCalledAfter(mocks.generateConfig);
     expect(params.setEditingSubscription).toHaveBeenCalledWith(null);
     expect(params.setSubscriptionName).toHaveBeenCalledWith("");
     expect(params.setSubscriptionUrl).toHaveBeenCalledWith("");

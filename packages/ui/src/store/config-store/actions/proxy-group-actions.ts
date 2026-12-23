@@ -174,7 +174,7 @@ export function createProxyGroupActions(
       });
     },
 
-    updateProxyGroupAdvanced: (moduleId, patch) => {
+    updateProxyGroupAdvanced: (moduleId, patch, options) => {
       const id = (moduleId || "").trim();
       if (!id || !isBuiltinProxyGroup(id)) return;
       setAndGenerateConfig((state) => {
@@ -186,7 +186,7 @@ export function createProxyGroupActions(
             [id]: next,
           },
         };
-      });
+      }, options);
     },
 
     addModuleRules: (moduleId: ProxyGroupRuleTarget, rules: RuleSetDraft[]) => {

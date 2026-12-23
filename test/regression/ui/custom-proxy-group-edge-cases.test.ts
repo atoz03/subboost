@@ -43,10 +43,11 @@ vi.mock("react", async (importOriginal) => {
 vi.mock("@subboost/ui/components/ui/confirm-dialog", () => ({ confirmDialog: mocks.confirmDialog }));
 vi.mock("@subboost/ui/components/ui/toaster", () => ({ toast: mocks.toast }));
 vi.mock("@subboost/ui/store/config-store", () => {
-  const useConfigStore = () => mocks.store;
+  const useConfigStore = (selector: any) => selector(mocks.store);
   (useConfigStore as any).getState = () => mocks.store;
   return { useConfigStore };
 });
+vi.mock("zustand/react/shallow", () => ({ useShallow: (selector: any) => selector }));
 vi.mock("@subboost/ui/product/interactions", () => ({
   useProductInteractionAdapter: () => mocks.interactions,
 }));
@@ -182,9 +183,11 @@ describe("UI component coverage: custom proxy groups", () => {
     expect(advancedElement.type).toBe(ProxyGroupAdvancedPanel);
     expect(advancedElement.props.advanced).toEqual({});
     advancedElement.props.onChange({ includeAll: true });
-    expect(mocks.store.updateCustomProxyGroup).toHaveBeenCalledWith(sourceGroup.id, {
-      advanced: { includeAll: true },
-    });
+    expect(mocks.store.updateCustomProxyGroup).toHaveBeenCalledWith(
+      sourceGroup.id,
+      { advanced: { includeAll: true } },
+      undefined,
+    );
 
     mocks.store.customProxyGroups = [{ ...sourceGroup, advanced: { excludeRegex: "test" } }];
     result = renderPanel();
@@ -192,9 +195,18 @@ describe("UI component coverage: custom proxy groups", () => {
     advancedElement = sourceCard.renderAdvancedContent("rules", 0) as React.ReactElement<Record<string, any>>;
     expect(advancedElement.props.rulesContent).toBeNull();
     advancedElement.props.onChange({ includeAll: true });
-    expect(mocks.store.updateCustomProxyGroup).toHaveBeenCalledWith(sourceGroup.id, {
-      advanced: { excludeRegex: "test", includeAll: true },
-    });
+    expect(mocks.store.updateCustomProxyGroup).toHaveBeenCalledWith(
+      sourceGroup.id,
+      { advanced: { excludeRegex: "test", includeAll: true } },
+      undefined,
+    );
+
+    advancedElement.props.onChange({ includeRegex: "HK" }, { typing: true });
+    expect(mocks.store.updateCustomProxyGroup).toHaveBeenLastCalledWith(
+      sourceGroup.id,
+      { advanced: { excludeRegex: "test", includeRegex: "HK" } },
+      { typing: true },
+    );
   });
 
   it("keeps an open settings dialog and saves enabled, disabled, and removed listeners", () => {

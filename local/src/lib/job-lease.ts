@@ -22,7 +22,7 @@ export async function acquireLocalJobLease(params: {
   const now = params.now ?? new Date();
   const ownerToken = randomUUID();
   const expiresAt = new Date(now.getTime() + params.leaseMs);
-  const rows = await prisma.$queryRaw<LocalJobLease[]>`
+  const rows = await prisma.$queryRaw<Array<{ name: string }>>`
     INSERT INTO "JobLeaseLock" ("name", "ownerToken", "expiresAt", "updatedAt")
     VALUES (${params.name}, ${ownerToken}, ${expiresAt}, ${now})
     ON CONFLICT ("name") DO UPDATE
@@ -30,9 +30,9 @@ export async function acquireLocalJobLease(params: {
         "expiresAt" = EXCLUDED."expiresAt",
         "updatedAt" = EXCLUDED."updatedAt"
     WHERE "JobLeaseLock"."expiresAt" <= ${now}
-    RETURNING "name", "ownerToken", "expiresAt"
+    RETURNING "name"
   `;
-  return rows[0] ?? null;
+  return rows.length > 0 ? { name: params.name, ownerToken, expiresAt } : null;
 }
 
 export async function renewLocalJobLease(

@@ -43,7 +43,6 @@ describe("filtered proxy group config migration", () => {
         id: "migrated-filtered-fast",
         name: "Fast (2)",
         emoji: "F",
-        description: "从旧版筛选代理组迁移",
         memberSource: "filtered-nodes",
         includeInGroupMembers: true,
         groupType: "load-balance",
@@ -61,7 +60,6 @@ describe("filtered proxy group config migration", () => {
         name: "Disabled",
         emoji: "",
         enabled: false,
-        description: "从旧版筛选代理组迁移",
         memberSource: "filtered-nodes",
         includeInGroupMembers: true,
         groupType: "select",
@@ -82,6 +80,30 @@ describe("filtered proxy group config migration", () => {
       filteredProxyGroups: [{ id: "one", name: "One", enabled: true, groupType: "select" }],
     });
 
+    expect(migrateFilteredProxyGroupsConfig(migrated)).toBe(migrated);
+  });
+
+  it("clears the notice that earlier versions saved as the description, and nothing else", () => {
+    const saved = {
+      template: "standard",
+      customProxyGroups: [
+        { id: "migrated-filtered-hk", name: "HK", description: "从旧版筛选代理组迁移", groupType: "select" },
+        { id: "own", name: "Own", description: "从旧版筛选代理组迁移后改名", groupType: "select" },
+        null,
+      ],
+    };
+
+    const migrated = migrateFilteredProxyGroupsConfig(saved);
+
+    expect(migrated).toEqual({
+      template: "standard",
+      customProxyGroups: [
+        { id: "migrated-filtered-hk", name: "HK", description: "", groupType: "select" },
+        saved.customProxyGroups[1],
+        null,
+      ],
+    });
+    expect(saved.customProxyGroups[0]?.description).toBe("从旧版筛选代理组迁移");
     expect(migrateFilteredProxyGroupsConfig(migrated)).toBe(migrated);
   });
 

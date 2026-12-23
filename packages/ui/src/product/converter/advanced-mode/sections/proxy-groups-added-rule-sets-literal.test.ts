@@ -15,7 +15,7 @@ vi.mock("react", async (original) => {
     return [Object.hasOwn(mocks.state.values, index) ? mocks.state.values[index] : initial, vi.fn()];
   } };
 });
-vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: () => mocks.store }));
+vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: (selector: any) => selector(mocks.store) }));
 vi.mock("@subboost/ui/product/api-adapter", () => ({ useProductApiAdapter: () => ({ rules: {} }) }));
 vi.mock("./use-rule-set-resolution", () => ({ useRuleSetOperation: () => mocks.operation, resolveRuleSetUrl: mocks.resolve }));
 vi.mock("@subboost/ui/components/ui/toaster", () => ({ toast: mocks.toast }));

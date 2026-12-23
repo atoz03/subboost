@@ -232,7 +232,7 @@ vi.mock("@subboost/ui/product/subscription/subscription-userinfo-display", () =>
   getSubscriptionUserInfoDisplay: () => mocks.userInfoDisplay,
 }));
 vi.mock("@subboost/ui/store/config-store", () => {
-  const useConfigStore = () => mocks.store;
+  const useConfigStore = (selector: any) => selector(mocks.store);
   (useConfigStore as any).getState = () => mocks.store;
   return {
     PRESET_RELAY_NAMES: ["香港中转", "日本中转"],
@@ -509,7 +509,7 @@ describe("public advanced UI extra branch coverage", () => {
       baseName: "HK-",
     });
 
-    mocks.captures.nodeList.commitListenerPort("[HK] Alpha");
+    mocks.captures.nodeList.commitListenerPort("[HK] Alpha", "7891");
     expect(mocks.store.setListenerPort).toHaveBeenCalledWith("[HK] Alpha", 7891);
     mocks.captures.bulkDialog.onClearListenerPortUiState([123, " [HK] Alpha ", "[HK] Alpha"]);
     expect(setters[5]).toHaveBeenCalledWith(expect.any(Function));

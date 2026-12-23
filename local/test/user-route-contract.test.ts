@@ -46,7 +46,6 @@ beforeEach(() => {
       updatedAt: "2026-01-01T00:00:00.000Z",
       lastLoginAt: null,
       subscriptionCount: 1,
-      templateCount: 0,
     },
   ] as never);
   vi.mocked(createLocalUser).mockResolvedValue({ id: "user-2", username: "bob" } as never);
@@ -66,7 +65,6 @@ describe("user routes", () => {
             updatedAt: "2026-01-01T00:00:00.000Z",
             lastLoginAt: null,
             subscriptionCount: 1,
-            templateCount: 0,
           },
         ],
       },
@@ -82,7 +80,6 @@ describe("user routes", () => {
           updatedAt: "2026-01-01T00:00:00.000Z",
           lastLoginAt: null,
           subscriptionCount: 1,
-          templateCount: 0,
         },
       },
     });

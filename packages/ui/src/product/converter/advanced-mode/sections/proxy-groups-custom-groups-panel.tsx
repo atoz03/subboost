@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Check, Trash2 } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@subboost/ui/components/ui/button";
 import { confirmDialog } from "@subboost/ui/components/ui/confirm-dialog";
 import { Input } from "@subboost/ui/components/ui/input";
@@ -65,11 +66,30 @@ export function ProxyGroupsCustomGroupsPanel({
     dialerProxyGroups = [],
     groupListeners = [],
     setGroupListener,
-    dnsYaml,
-    mixedPort,
-    listenerPorts = {},
-    generatedYaml,
-  } = useConfigStore();
+    policyContext,
+  } = useConfigStore(
+    useShallow((state) => ({
+      enabledProxyGroups: state.enabledProxyGroups,
+      hiddenProxyGroups: state.hiddenProxyGroups,
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      customRules: state.customRules,
+      customRuleSets: state.customRuleSets,
+      builtinRuleEdits: state.builtinRuleEdits,
+      cnIpNoResolve: state.cnIpNoResolve,
+      customProxyGroups: state.customProxyGroups,
+      addCustomProxyGroup: state.addCustomProxyGroup,
+      removeCustomProxyGroup: state.removeCustomProxyGroup,
+      updateCustomProxyGroup: state.updateCustomProxyGroup,
+      updateCustomRule: state.updateCustomRule,
+      removeCustomRule: state.removeCustomRule,
+      moveModuleRule: state.moveModuleRule,
+      removeModuleRule: state.removeModuleRule,
+      dialerProxyGroups: state.dialerProxyGroups,
+      groupListeners: state.groupListeners,
+      setGroupListener: state.setGroupListener,
+      policyContext: getGeneratedPolicyTargetContext(state.generatedYaml),
+    })),
+  );
 
   const [expandedCustomGroups, setExpandedCustomGroups] = React.useState<Set<string>>(new Set());
   const [newCustomGroupDraft, setNewCustomGroupDraft] = React.useState<ProxyGroupNameDraft>(() => ({
@@ -83,14 +103,9 @@ export function ProxyGroupsCustomGroupsPanel({
   // 注意：新增 useState 追加在末尾，保持既有测试的 setter 索引稳定
   const [settingsGroupId, setSettingsGroupId] = React.useState<string | null>(null);
   const interactions = useProductInteractionAdapter();
-  const policyContext = React.useMemo(() => getGeneratedPolicyTargetContext(generatedYaml), [generatedYaml]);
   const literalTargetNames = React.useMemo(() => [
     ...customProxyGroups.map((group) => group.name), ...(policyContext?.availablePolicyTargets || []),
   ], [customProxyGroups, policyContext]);
-  const listenerConflictState = React.useMemo(
-    () => ({ dnsYaml, mixedPort, listenerPorts, groupListeners }),
-    [dnsYaml, mixedPort, listenerPorts, groupListeners]
-  );
 
   const getAllGroupNamesForUniqCheck = React.useCallback(() => {
     const names: string[] = [];
@@ -514,10 +529,10 @@ export function ProxyGroupsCustomGroupsPanel({
                   <ProxyGroupAdvancedPanel
                     target={{ kind: "custom", id: group.id, name: group.name }}
                     advanced={group.advanced || {}}
-                    onChange={(patch) =>
+                    onChange={(patch, options) =>
                       updateCustomProxyGroup(group.id, {
                         advanced: { ...(group.advanced || {}), ...patch },
-                      })
+                      }, options)
                     }
                     rulesCount={count}
                     rulesContent={count > 0 ? content : null}
@@ -547,7 +562,6 @@ export function ProxyGroupsCustomGroupsPanel({
             testUrl={settingsGroup.advanced?.testUrl}
             listenerTarget={target}
             listenerBinding={findGroupListenerBinding(groupListeners, target)}
-            conflictState={listenerConflictState}
             onSave={({ groupType, strategy, listener, testUrl }) => {
               updateCustomProxyGroup(settingsGroup.id, {
                 ...(testUrl !== settingsGroup.advanced?.testUrl ? { advanced: { ...settingsGroup.advanced, testUrl } } : {}),

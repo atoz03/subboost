@@ -1,3 +1,4 @@
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -51,10 +52,31 @@ function syncDirectory(source, target) {
   fs.cpSync(source, target, { recursive: true });
 }
 
+/**
+ * The server runs inside .next/standalone, which the next build deletes. A relative database path
+ * therefore has to be resolved against the app directory, where Prisma Migrate also looks for it.
+ */
+function resolveDatabaseUrl(databaseUrl, root = appRoot) {
+  const url = databaseUrl?.trim();
+  if (!url) throw new Error("DATABASE_URL is required, for example DATABASE_URL=file:./data/subboost.db");
+  return url.startsWith("file:") ? `file:${path.resolve(root, url.slice("file:".length))}` : url;
+}
+
+function migrateDatabase(root = appRoot, run = execFileSync) {
+  const prismaCli = require.resolve("prisma/build/index.js");
+  run(process.execPath, [prismaCli, "migrate", "deploy", "--schema", "prisma/schema.prisma"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+}
+
 async function main() {
   const serverPath = findStandaloneServer();
   const standaloneRoot = path.dirname(serverPath);
   assertBuilt(serverPath);
+  require("dotenv").config({ path: path.join(appRoot, ".env"), quiet: true });
+  process.env.DATABASE_URL = resolveDatabaseUrl(process.env.DATABASE_URL);
+  migrateDatabase();
   syncDirectory(path.join(appRoot, ".next", "static"), path.join(standaloneRoot, ".next", "static"));
   syncDirectory(path.join(appRoot, "public"), path.join(standaloneRoot, "public"));
   process.chdir(standaloneRoot);
@@ -73,5 +95,7 @@ module.exports = {
   findStandaloneServer,
   getStandaloneContext,
   main,
+  migrateDatabase,
+  resolveDatabaseUrl,
   syncDirectory,
 };

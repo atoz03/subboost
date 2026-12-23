@@ -48,7 +48,8 @@ vi.mock("@subboost/core/generator/rules", () => ({
   hasFullRuleOrderKeys: (ruleOrder: string[] | undefined) =>
     Array.isArray(ruleOrder) && ruleOrder.some((key) => key.startsWith("module:") || key.startsWith("special:")),
 }));
-vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: () => mocks.store }));
+vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: (selector: any) => selector(mocks.store) }));
+vi.mock("zustand/react/shallow", () => ({ useShallow: (selector: any) => selector }));
 vi.mock("../section-header", () => ({
   SectionHeader: (props: any) => React.createElement("header", props, props.title, props.badge),
 }));

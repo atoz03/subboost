@@ -4,17 +4,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   captures: {} as Record<string, any>,
-  clearNodes: vi.fn(),
   clearUser: vi.fn(),
   configSetState: vi.fn(),
+  configState: {} as Record<string, any>,
   consumeAuthConfigHandoff: vi.fn(),
+  defaultSubscription: {} as Record<string, any>,
+  editSubscriptionId: null as string | null,
   fetchUser: vi.fn(),
   generateConfig: vi.fn(),
   handleAcceptSaveRequirement: vi.fn(),
   handleDownload: vi.fn(),
   handleGenerate: vi.fn(),
+  isDraftUnchanged: vi.fn(),
+  isLoadingSubscription: false,
   loadSubscription: vi.fn(),
-  parseMultipleSources: vi.fn(),
   setConfigDraftUserScope: vi.fn(),
   setCopied: vi.fn(),
   setEditingSubscription: vi.fn(),
@@ -37,44 +40,12 @@ vi.mock("react", async (importOriginal) => {
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => ({
-    get: (key: string) => (key === "editSubscriptionId" ? "sub-1" : null),
+    get: (key: string) => (key === "editSubscriptionId" ? mocks.editSubscriptionId : null),
   }),
 }));
 
 vi.mock("@subboost/ui/store/config-store", () => {
-  const state = {
-    nodes: [{ name: "Node" }],
-    deletedNodeNames: [],
-    deletedNodes: [],
-    generatedYaml: "proxies: []",
-    generatedYamlError: null,
-    isLoading: false,
-    sources: [{ id: "s1", type: "url", content: "https://example.com/sub" }],
-    setSources: mocks.setSources,
-    parseMultipleSources: mocks.parseMultipleSources,
-    clearNodes: mocks.clearNodes,
-    generateConfig: mocks.generateConfig,
-    template: "minimal",
-    enabledProxyGroups: ["PROXY"],
-    hiddenProxyGroups: [],
-    customProxyGroups: [],
-    customRuleSets: [],
-    builtinRuleEdits: {},
-    moduleRuleEditWarningAccepted: false,
-    customRules: [],
-    ruleOrder: [],
-    dialerProxyGroups: [],
-    listenerPorts: {},
-    dnsYaml: "",
-    ruleProviderBaseUrl: "",
-    testUrl: "https://cp.cloudflare.com/generate_204",
-    testInterval: 300,
-    cnIpNoResolve: false,
-    experimentalCnUseCnRuleSet: false,
-    proxyGroupNameOverrides: {},
-    appliedTemplateId: "builtin:minimal",
-  };
-  const useConfigStore = () => state;
+  const useConfigStore = (selector: (state: any) => unknown) => selector(mocks.configState);
   (useConfigStore as any).setState = mocks.configSetState;
   (useConfigStore as any).getState = () => ({ generateConfig: mocks.generateConfig });
   return {
@@ -88,11 +59,8 @@ vi.mock("@subboost/ui/store/config-store/auth-handoff", () => ({
 }));
 
 vi.mock("@subboost/ui/store/user-store", () => ({
-  useUserStore: () => ({
-    user: mocks.user,
-    fetchUser: mocks.fetchUser,
-    clearUser: mocks.clearUser,
-  }),
+  useUserStore: (selector: (state: any) => unknown) =>
+    selector({ user: mocks.user, fetchUser: mocks.fetchUser, clearUser: mocks.clearUser }),
 }));
 
 vi.mock("@subboost/ui/store/ui-store", () => ({
@@ -103,15 +71,22 @@ vi.mock("@subboost/ui/store/ui-store", () => ({
     }),
 }));
 
+vi.mock("@subboost/ui/product/home/unsaved-prompt", () => ({
+  isDraftUnchanged: mocks.isDraftUnchanged,
+}));
+
 vi.mock("@subboost/ui/product/home/use-subscription-link", () => ({
-  useSubscriptionLink: vi.fn(() => ({
-    saveRequirementDialog: true,
-    setSaveRequirementDialog: mocks.setSaveRequirementDialog,
-    handleAcceptSaveRequirement: mocks.handleAcceptSaveRequirement,
-    setSubscriptionName: mocks.setSubscriptionName,
-    setSubscriptionUrl: mocks.setSubscriptionUrl,
-    setCopied: mocks.setCopied,
-  })),
+  useSubscriptionLink: vi.fn((props: any) => {
+    mocks.captures.subscriptionLink = props;
+    return {
+      saveRequirementDialog: true,
+      setSaveRequirementDialog: mocks.setSaveRequirementDialog,
+      handleAcceptSaveRequirement: mocks.handleAcceptSaveRequirement,
+      setSubscriptionName: mocks.setSubscriptionName,
+      setSubscriptionUrl: mocks.setSubscriptionUrl,
+      setCopied: mocks.setCopied,
+    };
+  }),
 }));
 
 vi.mock("@subboost/ui/product/home/use-clean-new-subscription-intent", () => ({
@@ -120,10 +95,17 @@ vi.mock("@subboost/ui/product/home/use-clean-new-subscription-intent", () => ({
   }),
 }));
 
+vi.mock("@subboost/ui/product/home/use-default-subscription", () => ({
+  useDefaultSubscription: vi.fn((props: any) => {
+    mocks.captures.defaultSubscription = props;
+    return mocks.defaultSubscription;
+  }),
+}));
+
 vi.mock("@subboost/ui/product/home/use-editing-subscription-loader", () => ({
   useEditingSubscriptionLoader: vi.fn((props: any) => {
     mocks.captures.editingLoader = props;
-    return false;
+    return mocks.isLoadingSubscription;
   }),
 }));
 
@@ -133,7 +115,6 @@ vi.mock("@subboost/ui/product/home/use-home-actions", () => ({
     return {
       handleDownload: mocks.handleDownload,
       handleGenerate: mocks.handleGenerate,
-      hasValidSources: true,
     };
   }),
 }));
@@ -155,7 +136,7 @@ vi.mock("@subboost/ui/product/interactions", () => ({
 vi.mock("@subboost/ui/product/home/home-layout", () => ({
   HomeLayout: (props: any) => {
     mocks.captures.homeLayout = props;
-    return React.createElement("section", null, props.noticeSlot, props.saveRequirementSlot, props.generatedYaml);
+    return React.createElement("section", null, props.noticeSlot, props.saveRequirementSlot);
   },
 }));
 
@@ -166,6 +147,16 @@ describe("HomeSurface", () => {
     vi.clearAllMocks();
     mocks.captures = {};
     mocks.user = { id: "user-1", aiAssistantEnabled: true };
+    mocks.configState = {
+      generatedYaml: "proxies: []",
+      generatedYamlError: null,
+      isLoading: false,
+      sources: [{ id: "s1", type: "url", content: "https://example.com/sub" }],
+      setSources: mocks.setSources,
+    };
+    mocks.defaultSubscription = { defaultSubscriptionId: null, isFindingDefault: false, keepsEditingRecord: false };
+    mocks.editSubscriptionId = "sub-1";
+    mocks.isLoadingSubscription = false;
     mocks.fetchUser.mockResolvedValue(undefined);
     mocks.consumeAuthConfigHandoff.mockReturnValue(null);
   });
@@ -182,6 +173,7 @@ describe("HomeSurface", () => {
       interactions,
       subscription: { loginHref: "/login" },
       loadSubscription: mocks.loadSubscription,
+      listSubscriptions: vi.fn(),
       loginHref: "/service-login",
       recordConfigDownload: vi.fn(),
       onConfigImport: vi.fn(),
@@ -196,13 +188,18 @@ describe("HomeSurface", () => {
 
     expect(html).toContain("notice:user-1:true");
     expect(html).toContain("save:true");
-    expect(html).toContain("proxies: []");
     expect(mocks.captures.productApiAdapter).toBe(productApi);
     expect(mocks.captures.interactions).toBe(interactions);
-    expect(mocks.captures.homeActions).toMatchObject({
-      generatedYaml: "proxies: []",
-      appliedTemplateId: "builtin:minimal",
-      storeSources: [{ id: "s1", type: "url", content: "https://example.com/sub" }],
+    expect(mocks.captures.homeActions).toEqual({ recordConfigDownload: adapter.recordConfigDownload });
+    expect(mocks.captures.subscriptionLink).toMatchObject({
+      user: mocks.user,
+      subscriptionAdapter: adapter.subscription,
+      editingSubscription: { id: "sub-1", name: "Existing" },
+    });
+    expect(mocks.captures.defaultSubscription).toMatchObject({
+      authChecked: false,
+      user: mocks.user,
+      listSubscriptions: adapter.listSubscriptions,
     });
     expect(mocks.captures.cleanIntent).toMatchObject({
       authChecked: false,
@@ -214,10 +211,13 @@ describe("HomeSurface", () => {
       hasEditingSubscription: true,
       loginHref: "/service-login",
       loadSubscription: mocks.loadSubscription,
+      // Opening an edit link is an explicit choice, so it may replace the draft.
+      canReplaceDraft: undefined,
     });
     expect(mocks.captures.homeLayout).toMatchObject({
       showAiColumn: true,
       editSubscriptionId: "sub-1",
+      hasGeneratedConfig: true,
       hasValidSources: true,
       handleGenerate: mocks.handleGenerate,
       handleDownload: mocks.handleDownload,
@@ -247,6 +247,56 @@ describe("HomeSurface", () => {
     expect(mocks.setConfigDraftUserScope).toHaveBeenCalledWith(null);
     expect(mocks.consumeAuthConfigHandoff).not.toHaveBeenCalled();
     expect(mocks.configSetState).not.toHaveBeenCalled();
+  });
+
+  it("opens the default subscription on a plain home URL without overwriting changes", () => {
+    mocks.editSubscriptionId = null;
+    mocks.isLoadingSubscription = true;
+    mocks.defaultSubscription = { defaultSubscriptionId: "sub-default", isFindingDefault: false, keepsEditingRecord: true };
+
+    renderToStaticMarkup(React.createElement(HomeSurface, { adapter: { loadSubscription: mocks.loadSubscription } }));
+
+    expect(mocks.captures.editingLoader).toMatchObject({
+      editSubscriptionId: "sub-default",
+      hasEditingSubscription: false,
+      canReplaceDraft: mocks.isDraftUnchanged,
+    });
+    expect(mocks.captures.homeLayout).toMatchObject({
+      editSubscriptionId: "sub-default",
+      isLoadingEditingSubscription: true,
+    });
+  });
+
+  it("shows progress while the default subscription is looked up", () => {
+    mocks.editSubscriptionId = null;
+    mocks.defaultSubscription = { defaultSubscriptionId: null, isFindingDefault: true, keepsEditingRecord: true };
+
+    renderToStaticMarkup(React.createElement(HomeSurface));
+
+    expect(mocks.captures.editingLoader).toMatchObject({ editSubscriptionId: null, hasEditingSubscription: false });
+    // The subscription still open from an earlier visit keeps its editing mode.
+    expect(mocks.captures.homeLayout).toMatchObject({ editSubscriptionId: "sub-1", isLoadingEditingSubscription: true });
+  });
+
+  it("lets the loader drop a leftover editing record when no default subscription applies", () => {
+    mocks.editSubscriptionId = null;
+    // Set until the loader's effect has run after leaving an edit URL.
+    mocks.isLoadingSubscription = true;
+
+    renderToStaticMarkup(React.createElement(HomeSurface));
+
+    expect(mocks.captures.editingLoader).toMatchObject({ editSubscriptionId: null, hasEditingSubscription: true });
+    expect(mocks.captures.homeLayout).toMatchObject({ editSubscriptionId: null, isLoadingEditingSubscription: false });
+  });
+
+  it.each([
+    [{ generatedYaml: "" }, { hasGeneratedConfig: false }],
+    [{ generatedYamlError: "dns is invalid" }, { hasGeneratedConfig: false }],
+    [{ sources: [{ id: "s1", type: "url", content: "  " }], isLoading: true }, { hasValidSources: false, configLoading: true }],
+  ])("derives what the page shows from the config store (%j)", (state, expected) => {
+    Object.assign(mocks.configState, state);
+    renderToStaticMarkup(React.createElement(HomeSurface));
+    expect(mocks.captures.homeLayout).toMatchObject(expected);
   });
 
   it("restores captured auth handoff config for signed-in users", () => {

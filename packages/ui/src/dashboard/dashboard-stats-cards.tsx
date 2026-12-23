@@ -1,13 +1,14 @@
 import { Database, FileCode, Link2, Server } from "lucide-react";
 import { Card, CardContent } from "@subboost/ui/components/ui/card";
+import { cn } from "@subboost/ui/lib/utils";
 
 type DashboardStatsUser = {
   isAdmin?: boolean;
-  templateCount: number;
+  templateCount?: number;
   quota: {
     maxSubscriptions: number;
     maxNodesPerSubscription: number;
-    maxCustomTemplates: number;
+    maxCustomTemplates?: number;
     maxImportSourcesPerType: number;
   };
 };
@@ -19,8 +20,9 @@ export function DashboardStatsCards({
   subscriptionCount: number;
   user: DashboardStatsUser;
 }) {
+  const showTemplateQuota = user.templateCount !== undefined;
   return (
-    <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+    <div className={cn("grid grid-cols-1 gap-4 mb-8", showTemplateQuota ? "md:grid-cols-4" : "md:grid-cols-3")}>
       <Card>
         <CardContent className="pt-6">
           <div className="flex items-center gap-4">
@@ -55,22 +57,24 @@ export function DashboardStatsCards({
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex items-center gap-4">
-            <div className="p-3 rounded-lg bg-green-500/20 text-green-500">
-              <Database className="h-6 w-6" />
+      {showTemplateQuota && (
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-4">
+              <div className="p-3 rounded-lg bg-green-500/20 text-green-500">
+                <Database className="h-6 w-6" />
+              </div>
+              <div>
+                <p className="text-sm text-fg-50">模板配额</p>
+                <p className="text-2xl font-bold">
+                  {user.templateCount}
+                  <span className="text-sm font-normal text-fg-50">/{user.quota.maxCustomTemplates}</span>
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-sm text-fg-50">模板配额</p>
-              <p className="text-2xl font-bold">
-                {user.templateCount}
-                <span className="text-sm font-normal text-fg-50">/{user.quota.maxCustomTemplates}</span>
-              </p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      )}
 
       <Card>
         <CardContent className="pt-6">

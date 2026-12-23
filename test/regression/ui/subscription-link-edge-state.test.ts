@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { makeAdapter, makeOptions } from "../../../packages/ui/src/product/home/use-subscription-link.test-helpers";
+import {
+  makeAdapter,
+  makeConfigState,
+  makeOptions,
+} from "../../../packages/ui/src/product/home/use-subscription-link.test-helpers";
 
 const mocks = vi.hoisted(() => {
   const bag: {
@@ -94,13 +98,7 @@ describe("subscription link edge state", () => {
     vi.clearAllMocks();
     mocks.bag.state = [];
     mocks.bag.stateIndex = 0;
-    mocks.bag.storeState = {
-      proxyGroupAdvanced: {},
-      proxyGroupAdvancedModeEnabled: false,
-      proxyGroupOrder: [],
-      nodeNameFilter: { enabled: false, excludeRegexes: [] },
-      groupListeners: [],
-    };
+    mocks.bag.storeState = makeConfigState();
     originalWindow = globalThis.window;
     originalNavigator = globalThis.navigator;
     Object.defineProperty(globalThis, "window", {
@@ -170,9 +168,10 @@ describe("subscription link edge state", () => {
         content: "proxies: []",
       },
     ];
-    let hook = useHookHarness({ subscriptionAdapter: adapter, storeSources, nodes: [] });
+    Object.assign(mocks.bag.storeState, { sources: storeSources, nodes: [] });
+    let hook = useHookHarness({ subscriptionAdapter: adapter });
     hook.setSubscriptionName("Fallback metadata");
-    hook = useHookHarness({ subscriptionAdapter: adapter, storeSources, nodes: [] });
+    hook = useHookHarness({ subscriptionAdapter: adapter });
 
     await hook.handleCreateSubscription();
 

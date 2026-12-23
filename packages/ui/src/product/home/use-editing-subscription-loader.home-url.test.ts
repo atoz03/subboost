@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "@subboost/ui/components/ui/toaster";
+import { useUIStore } from "@subboost/ui/store/ui-store";
 import { useEditingSubscriptionLoader } from "./use-editing-subscription-loader";
 
 const mocks = vi.hoisted(() => {
@@ -61,6 +63,7 @@ describe("useEditingSubscriptionLoader home URL ownership", () => {
     vi.clearAllMocks();
     mocks.bag.editRef.current = null;
     mocks.bag.storeState = { reset: vi.fn(), generateConfig: vi.fn() };
+    useUIStore.setState({ savedDraftSignature: null });
   });
 
   it("drops a leftover editing record without resetting the current draft", () => {
@@ -76,6 +79,7 @@ describe("useEditingSubscriptionLoader home URL ownership", () => {
     expect(mocks.bag.storeState.reset).not.toHaveBeenCalled();
     expect(mocks.bag.storeState.generateConfig).not.toHaveBeenCalled();
     expect(options.loadSubscription).not.toHaveBeenCalled();
+    expect(useUIStore.getState().savedDraftSignature).toBeNull();
   });
 
   it("keeps the editing record for an edit URL and leaves same-page exits to the draft reset", () => {
@@ -89,5 +93,44 @@ describe("useEditingSubscriptionLoader home URL ownership", () => {
     expect(mocks.bag.storeState.reset).toHaveBeenCalledOnce();
     expect(leaving.setEditingSubscription).toHaveBeenCalledOnce();
     expect(leaving.setEditingSubscription).toHaveBeenCalledWith(null);
+    // The emptied editor holds no unsaved work, so the default subscription may open next.
+    expect(useUIStore.getState().savedDraftSignature).toEqual(expect.any(String));
+  });
+
+  it("keeps the editing record when an optional load fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const loadSubscription = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({ error: "unavailable" }) }));
+    const optional = makeOptions({ loadSubscription, canReplaceDraft: () => true });
+    const requested = makeOptions({ loadSubscription });
+
+    useEditingSubscriptionLoader(optional);
+    useEditingSubscriptionLoader(requested);
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+    expect(toast).toHaveBeenCalledTimes(2);
+    expect(mocks.bag.storeState.reset).not.toHaveBeenCalled();
+    expect(optional.setEditingSubscription).not.toHaveBeenCalled();
+    expect(requested.setEditingSubscription).toHaveBeenCalledWith(null);
+  });
+
+  it("keeps the editor when the user started working while the subscription was loading", async () => {
+    let canReplaceDraft = true;
+    const loadSubscription = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        canReplaceDraft = false;
+        return { subscription: { id: "sub-1", token: "token", name: "Default" } };
+      },
+    }));
+    const options = makeOptions({ loadSubscription, canReplaceDraft: () => canReplaceDraft });
+
+    useEditingSubscriptionLoader(options);
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+
+    expect(loadSubscription).toHaveBeenCalledWith("sub-1");
+    expect(mocks.bag.storeState.reset).not.toHaveBeenCalled();
+    expect(options.setEditingSubscription).not.toHaveBeenCalled();
+    expect(useUIStore.getState().savedDraftSignature).toBeNull();
   });
 });

@@ -9,7 +9,8 @@ DEFAULT_UPDATE_RELEASE_URL="https://github.com/SubBoost/subboost/releases/latest
 DEFAULT_COMPOSE_URL="https://github.com/SubBoost/subboost/releases/latest/download/docker-compose.image.yml"
 DEFAULT_MANAGER_URL="https://github.com/SubBoost/subboost/releases/latest/download/subboost-manager"
 DEFAULT_IMAGE="ghcr.io/subboost/subboost:latest"
-DEFAULT_DATABASE_URL="postgresql://subboost:change-me@127.0.0.1:5432/subboost?schema=public"
+# The Compose file mounts the data volume at /data; a database anywhere else would be lost on updates.
+DATABASE_URL="file:/data/subboost.db"
 
 SUBBOOST_HOME="${SUBBOOST_HOME:-$DEFAULT_HOME}"
 SUBBOOST_BIN="${SUBBOOST_BIN:-$DEFAULT_BIN}"
@@ -601,14 +602,11 @@ main() {
   set_env_value SUBBOOST_MANAGER_URL "$manager_url"
   ensure_env_value ENCRYPTION_KEY "$(random_hex 32)"
   ensure_env_value JWT_SECRET "$(random_hex 32)"
-  ensure_env_value DATABASE_URL "${DATABASE_URL:-$DEFAULT_DATABASE_URL}"
+  set_env_value DATABASE_URL "$DATABASE_URL"
   ensure_env_value CRON_SECRET "$(random_hex 32)"
   ensure_env_value LOCAL_SETUP_TOKEN "$(random_hex 32)"
 
-  local current_url current_port selected_port final_url recommended_port access_mode binding database_url_input
-
-  database_url_input="$(prompt "请输入 PostgreSQL 连接串 [${DATABASE_URL:-$DEFAULT_DATABASE_URL}]: " "${DATABASE_URL:-$DEFAULT_DATABASE_URL}")"
-  set_env_value DATABASE_URL "$database_url_input"
+  local current_url current_port selected_port final_url recommended_port access_mode binding
 
   current_port="${SUBBOOST_PORT:-$(env_value SUBBOOST_PORT || true)}"
   current_url="${APP_URL:-$(env_value APP_URL || true)}"
@@ -685,7 +683,7 @@ main() {
   say "首次初始化链接: $(env_value APP_URL)/login#setup-token=$(env_value LOCAL_SETUP_TOKEN)"
   say "请通过上面的链接创建第一个管理员；初始化成功后页面会清除令牌片段。"
   say "管理命令: subboost"
-  say "重要提醒: 请把 $ENV_FILE 和数据库备份一起保存好。"
+  say "重要提醒: 请定期运行 subboost backup，并把 $ENV_FILE 和数据库备份一起保存好。"
 }
 
 if [ "${SUBBOOST_SCRIPT_SOURCE_ONLY:-0}" != "1" ]; then

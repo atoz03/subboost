@@ -113,7 +113,8 @@ vi.mock("@subboost/core/proxy-group-name", () => ({
     return { hasEmojiPrefix: true, emoji: match[1], label: match[2] };
   },
 }));
-vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: () => mocks.store }));
+vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: (selector: any) => selector(mocks.store) }));
+vi.mock("zustand/react/shallow", () => ({ useShallow: (selector: any) => selector }));
 vi.mock("./proxy-group-rule-targets", () => ({
   buildManualRuleTargets: vi.fn(() => [{ name: "Auto" }]),
   listCustomRulesForTarget: (_rules: any[], target: string) =>
@@ -464,7 +465,9 @@ describe("ProxyGroupsCategories", () => {
     const advancedElement = card.renderAdvancedContent(React.createElement("div", null, "rules"), 2);
     expect(advancedElement.props.target).toEqual({ kind: "module", id: "auto", name: "Auto Override" });
     advancedElement.props.onChange({ sourceIds: ["source-a"] });
-    expect(mocks.store.updateProxyGroupAdvanced).toHaveBeenCalledWith("auto", { sourceIds: ["source-a"] });
+    expect(mocks.store.updateProxyGroupAdvanced).toHaveBeenLastCalledWith("auto", { sourceIds: ["source-a"] }, undefined);
+    advancedElement.props.onChange({ includeRegex: "HK" }, { typing: true });
+    expect(mocks.store.updateProxyGroupAdvanced).toHaveBeenLastCalledWith("auto", { includeRegex: "HK" }, { typing: true });
   });
 
   it.each(["module", "custom"])("distinguishes moved and removed rules targeting a %s group", (kind) => {

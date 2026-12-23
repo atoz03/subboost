@@ -50,7 +50,9 @@ function collectElements(
     if (!React.isValidElement(child)) return;
     const element = child as React.ReactElement<Record<string, any>>;
     if (predicate(element)) out.push(element);
-    collectElements((element.props as { children?: React.ReactNode }).children, predicate, out);
+    // Rows are memoized components without hooks, so their content can be read by calling them.
+    const renderRow = (element.type as unknown as { type?: unknown }).type;
+    collectElements(typeof renderRow === "function" ? renderRow(element.props) : element.props.children, predicate, out);
   });
   return out;
 }

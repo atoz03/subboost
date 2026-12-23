@@ -16,7 +16,7 @@ import type {
   ProxyGroupGroupType,
   RuleProvider,
 } from "@subboost/core/types/config";
-import { resolveProxyGroupMembers } from "@subboost/core/proxy-group-advanced";
+import { createProxyGroupMemberResolver } from "@subboost/core/proxy-group-advanced";
 import { isSubscriptionInfoNodeName } from "@subboost/core/subscription/info-node-name";
 
 import { PROXY_GROUP_MODULES, type ProxyGroupModule, type ProxyGroupRule } from "./proxy-group-modules";
@@ -199,20 +199,17 @@ export function generateProxyGroups(options: ProxyGroupGenerateOptions): ProxyGr
     ...customGroupNames,
   );
 
+  const resolveMembers = createProxyGroupMemberResolver({
+    availableProxyNames: availableMemberProxyNames,
+    nodes,
+    moduleNames,
+    customProxyGroups: activeCustomProxyGroups,
+  });
   const resolveGroupProxyNames = (
     defaultProxyNames: string[],
     advanced: ProxyGroupAdvancedConfig | undefined,
     self: { kind: "module" | "custom"; id: string; name: string }
-  ) =>
-    resolveProxyGroupMembers({
-      defaultProxyNames,
-      availableProxyNames: availableMemberProxyNames,
-      nodes,
-      moduleNames,
-      customProxyGroups: activeCustomProxyGroups,
-      advanced,
-      self,
-    }).proxyNames;
+  ) => resolveMembers({ defaultProxyNames, advanced, self }).proxyNames;
   const createGeneratedProxyGroup = (
     name: string,
     groupType: ProxyGroupGroupType,

@@ -163,51 +163,24 @@ describe("public selfhost release assets script", () => {
     });
   }, 10_000);
 
-  it("limits a fork's web updates to the releases of that fork", () => {
+  it("embeds the maintenance commands of this repository in a runnable release manager", () => {
     const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
-    const output = mkdtempSync(join(tmpdir(), "subboost-fork-release-assets-"));
-    const managerPath = join(output, "subboost-manager");
-    const releaseArgs = (repository: string) =>
-      publicReleaseAssets.parseArgs([
-        "--output",
-        output,
-        "--build-sha",
-        "abcdef1234567890",
-        "--release-tag",
-        "v9.8.7",
-        "--base-url",
-        `https://github.com/${repository}/releases/download/v9.8.7`,
-      ]);
-    const buildManager = (repository: string) => {
-      publicReleaseAssets.createBundle(repositoryRoot, releaseArgs(repository));
-      return readFileSync(managerPath, "utf8");
-    };
+    const output = mkdtempSync(join(tmpdir(), "subboost-manager-release-assets-"));
     try {
-      const upstreamManager = buildManager("SubBoost/subboost");
-      expect(buildManager("example-owner/subboost")).toBe(
-        upstreamManager.replace(
-          'WEB_UPDATE_REPOSITORY="SubBoost/subboost"',
-          'WEB_UPDATE_REPOSITORY="example-owner/subboost"',
-        ),
+      publicReleaseAssets.createBundle(
+        repositoryRoot,
+        publicReleaseAssets.parseArgs(["--output", output, "--build-sha", "abcdef1234567890", "--release-tag", "v9.8.7"]),
       );
-      const result = spawnSync("bash", ["-s", managerPath], {
+      const result = spawnSync("bash", ["-s", join(output, "subboost-manager")], {
         encoding: "utf8",
         env: { ...process.env, SUBBOOST_SCRIPT_SOURCE_ONLY: "1" },
         input: `
           source "$1"
-          for owner in example-owner SubBoost; do
-            url="https://github.com/$owner/subboost/releases/latest/download/release.json"
-            if official_web_update_asset "$url" release.json; then echo "$owner accepted"; else echo "$owner refused"; fi
-          done
+          declare -F backup_cmd restore_cmd
+          declare -F load_maintenance_module || echo "no loader"
         `,
       });
-      expect(result.stdout, result.stderr).toBe("example-owner accepted\nSubBoost refused\n");
-
-      withTempVersionRepo((root) => {
-        expect(() =>
-          publicReleaseAssets.createBundle(join(root, "public"), releaseArgs("example-owner/subboost")),
-        ).toThrow('Expected exactly one WEB_UPDATE_REPOSITORY="SubBoost/subboost" in the release manager, found 0.');
-      });
+      expect(result.stdout, result.stderr).toBe("backup_cmd\nrestore_cmd\nno loader\n");
     } finally {
       rmSync(output, { recursive: true, force: true });
     }

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Check, ChevronDown, ChevronRight, Link as LinkIcon, Pencil, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { Button } from "@subboost/ui/components/ui/button";
 import { confirmDialog } from "@subboost/ui/components/ui/confirm-dialog";
@@ -24,6 +25,7 @@ import { getValidDialerRelayGroupNames } from "@subboost/core/subscription/diale
 import { resolveNodeNameFilter } from "@subboost/core/subscription/node-name-filter";
 import { cn } from "@subboost/ui/lib/utils";
 import { useConfigStore, PRESET_RELAY_NAMES } from "@subboost/ui/store/config-store";
+import { selectCustomGroupsWithoutAdvanced } from "@subboost/ui/store/config-store/source-selectors";
 import { useProductInteractionAdapter } from "@subboost/ui/product/interactions";
 import { SectionHeader } from "../section-header";
 import {
@@ -69,10 +71,23 @@ export function DialerProxyGroupsSection({
     removeNodeFromDialerGroup,
     groupListeners = [],
     setGroupListener,
-    dnsYaml,
-    mixedPort,
-    listenerPorts = {},
-  } = useConfigStore();
+  } = useConfigStore(
+    useShallow((state) => ({
+      nodes: state.nodes,
+      nodeNameFilter: state.nodeNameFilter,
+      dialerProxyGroups: state.dialerProxyGroups,
+      customProxyGroups: selectCustomGroupsWithoutAdvanced(state),
+      enabledProxyGroups: state.enabledProxyGroups,
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      addDialerProxyGroup: state.addDialerProxyGroup,
+      removeDialerProxyGroup: state.removeDialerProxyGroup,
+      updateDialerProxyGroup: state.updateDialerProxyGroup,
+      addNodeToDialerGroup: state.addNodeToDialerGroup,
+      removeNodeFromDialerGroup: state.removeNodeFromDialerGroup,
+      groupListeners: state.groupListeners,
+      setGroupListener: state.setGroupListener,
+    })),
+  );
 
   const [expandedDialerGroups, setExpandedDialerGroups] = React.useState<Set<string>>(new Set());
   const [showDialerMenu, setShowDialerMenu] = React.useState(false);
@@ -88,10 +103,6 @@ export function DialerProxyGroupsSection({
   const [relaySearchByGroupId, setRelaySearchByGroupId] = React.useState<Record<string, string>>({});
   const [targetSearchByGroupId, setTargetSearchByGroupId] = React.useState<Record<string, string>>({});
   const [settingsDialerGroupId, setSettingsDialerGroupId] = React.useState<string | null>(null);
-  const listenerConflictState = React.useMemo(
-    () => ({ dnsYaml, mixedPort, listenerPorts, groupListeners }),
-    [dnsYaml, mixedPort, listenerPorts, groupListeners]
-  );
   const interactions = useProductInteractionAdapter();
   const effectiveNodes = React.useMemo(
     () => resolveNodeNameFilter(nodes, nodeNameFilter).effectiveNodes,
@@ -678,7 +689,6 @@ export function DialerProxyGroupsSection({
             testUrl={settingsGroup.testUrl}
             listenerTarget={target}
             listenerBinding={findGroupListenerBinding(groupListeners, target)}
-            conflictState={listenerConflictState}
             onSave={({ groupType, strategy, listener, testUrl }) => {
               updateDialerProxyGroup(settingsGroup.id, {
                 testUrl,

@@ -3,16 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => {
   const useConfigStore = vi.fn() as any;
   const bag = {
-    storeState: {
-      sources: [] as any[],
-      nodes: [] as any[],
-      template: "full",
-      customRules: [] as any[],
-      customProxyGroups: [] as any[],
-      dnsYaml: "",
-      listenerPorts: {} as Record<string, unknown>,
-      generatedYamlError: null as string | null,
-    },
+    storeState: {} as any,
     interactions: {
       configDownloaded: vi.fn(),
       configGenerated: vi.fn(),
@@ -27,13 +18,11 @@ const mocks = vi.hoisted(() => {
     useConfigStore,
     useProductInteractionAdapter: vi.fn(() => bag.interactions),
     useCallback: vi.fn((callback: unknown) => callback),
-    useMemo: vi.fn((factory: () => unknown) => factory()),
   };
 });
 
 vi.mock("react", () => ({
   useCallback: mocks.useCallback,
-  useMemo: mocks.useMemo,
 }));
 
 vi.mock("@subboost/ui/product/interactions", () => ({
@@ -65,38 +54,33 @@ function makeSource(overrides: Record<string, unknown> = {}) {
   } as any;
 }
 
-function makeOptions(overrides: Record<string, unknown> = {}) {
-  return {
+function setStoreState(overrides: Record<string, unknown> = {}) {
+  mocks.bag.storeState = {
+    sources: [],
+    nodes: [],
+    template: "full",
+    appliedTemplateId: "template-1",
+    customRules: [],
+    customProxyGroups: [],
+    dnsYaml: "",
+    listenerPorts: {},
     generatedYaml: "mode: rule",
     generatedYamlError: null,
-    appliedTemplateId: "template-1",
-    recordConfigDownload: vi.fn(),
-    storeSources: [],
-    nodes: [],
     clearNodes: vi.fn(),
     parseMultipleSources: vi.fn(async () => undefined),
     generateConfig: vi.fn(() => "mode: changed"),
     ...overrides,
-  } as any;
+  };
 }
 
-function useRenderedHook(overrides: Record<string, unknown> = {}) {
-  return useHomeActions(makeOptions(overrides));
+function useRenderedHook(recordConfigDownload = vi.fn()) {
+  return useHomeActions({ recordConfigDownload });
 }
 
 describe("useHomeActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.bag.storeState = {
-      sources: [],
-      nodes: [],
-      template: "full",
-      customRules: [],
-      customProxyGroups: [],
-      dnsYaml: "",
-      listenerPorts: {},
-      generatedYamlError: null,
-    };
+    setStoreState();
   });
 
   afterEach(() => {
@@ -117,11 +101,16 @@ describe("useHomeActions", () => {
       createElement: vi.fn(() => anchor),
     });
     vi.stubGlobal("URL", { createObjectURL, revokeObjectURL });
-    mocks.bag.storeState.nodes = [{ name: "Node A" }, { name: "Node B" }];
-    mocks.bag.storeState.template = "minimal";
+    // The preview may be a few keystrokes behind; the download must not be.
+    setStoreState({
+      nodes: [{ name: "Node A" }, { name: "Node B" }],
+      template: "minimal",
+      generatedYaml: "mode: previewed",
+      generateConfig: vi.fn(() => "mode: latest"),
+    });
 
     const recordConfigDownload = vi.fn();
-    const { handleDownload } = useRenderedHook({ recordConfigDownload });
+    const { handleDownload } = useRenderedHook(recordConfigDownload);
 
     handleDownload("quick");
     expect(recordConfigDownload).toHaveBeenCalledWith("template-1");
@@ -131,6 +120,8 @@ describe("useHomeActions", () => {
       templateType: "minimal",
     });
     expect(createObjectURL).toHaveBeenCalledWith(expect.any(File));
+    const [file] = createObjectURL.mock.calls[0] as unknown as [File];
+    expect(file.size).toBe("mode: latest".length);
     expect(anchor).toEqual(expect.objectContaining({
       href: "blob:config",
       download: "clash-config-20260606.yaml",
@@ -143,11 +134,12 @@ describe("useHomeActions", () => {
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:config");
   });
 
-  it("skips downloads when YAML is empty or invalid", () => {
+  it("skips downloads when there is nothing to generate or the config is invalid", () => {
     const recordConfigDownload = vi.fn();
+    // Generation returns no text in both cases.
+    setStoreState({ generatedYaml: "mode: previewed", generateConfig: vi.fn(() => "") });
 
-    useRenderedHook({ generatedYaml: "", recordConfigDownload }).handleDownload("quick");
-    useRenderedHook({ generatedYamlError: "bad yaml", recordConfigDownload }).handleDownload("advanced");
+    useRenderedHook(recordConfigDownload).handleDownload("quick");
 
     expect(recordConfigDownload).not.toHaveBeenCalled();
     expect(mocks.bag.interactions.configDownloaded).not.toHaveBeenCalled();
@@ -156,16 +148,15 @@ describe("useHomeActions", () => {
   it("generates from existing nodes without re-importing pending sources", async () => {
     const generateConfig = vi.fn(() => "after");
     const parseMultipleSources = vi.fn();
-    const { handleGenerate, hasValidSources } = useRenderedHook({
+    setStoreState({
       generatedYaml: "before",
       nodes: [{ name: "Node A" }],
-      storeSources: [makeSource()],
+      sources: [makeSource()],
       generateConfig,
       parseMultipleSources,
     });
 
-    expect(hasValidSources).toBe(true);
-    await handleGenerate("advanced");
+    await useRenderedHook().handleGenerate("advanced");
 
     expect(generateConfig).toHaveBeenCalled();
     expect(parseMultipleSources).not.toHaveBeenCalled();
@@ -180,24 +171,21 @@ describe("useHomeActions", () => {
   });
 
   it("generates from existing nodes when there are no pending imports", async () => {
-    mocks.bag.storeState.sources = [
-      makeSource({ content: "proxies: []", parsed: true, lastParsedContent: "proxies: []" }),
-      makeSource({ id: "empty", content: "   ", parsed: true }),
-    ];
-    mocks.bag.storeState.nodes = [{ name: "Node A" }, { name: "Node B" }];
-    mocks.bag.storeState.customRules = [{ id: "rule-1" }];
-    mocks.bag.storeState.customProxyGroups = [{ id: "group-1" }];
-    mocks.bag.storeState.dnsYaml = "nameserver: []";
-    mocks.bag.storeState.listenerPorts = { mixed: 7890, invalid: "7891" };
-
-    const { handleGenerate } = useRenderedHook({
+    setStoreState({
+      sources: [
+        makeSource({ content: "proxies: []", parsed: true, lastParsedContent: "proxies: []" }),
+        makeSource({ id: "empty", content: "   ", parsed: true }),
+      ],
+      nodes: [{ name: "Node A" }, { name: "Node B" }],
+      customRules: [{ id: "rule-1" }],
+      customProxyGroups: [{ id: "group-1" }],
+      dnsYaml: "nameserver: []",
+      listenerPorts: { mixed: 7890, invalid: "7891" },
       generatedYaml: "before",
-      nodes: [{ name: "Node A" }],
-      storeSources: [makeSource({ content: "proxies: []", parsed: true, lastParsedContent: "proxies: []" })],
       generateConfig: vi.fn(() => "after"),
     });
 
-    await handleGenerate("quick");
+    await useRenderedHook().handleGenerate("quick");
 
     expect(mocks.toast).toHaveBeenCalledWith({ title: "已生成配置", variant: "success" });
     expect(mocks.bag.interactions.configGenerated).toHaveBeenCalledWith({
@@ -213,24 +201,25 @@ describe("useHomeActions", () => {
     });
 
     mocks.toast.mockClear();
-    await useRenderedHook({
+    setStoreState({
       generatedYaml: "same",
       nodes: [{ name: "Node A" }],
-      storeSources: [makeSource({ content: "proxies: []", parsed: true, lastParsedContent: "proxies: []" })],
+      sources: [makeSource({ content: "proxies: []", parsed: true, lastParsedContent: "proxies: []" })],
       generateConfig: vi.fn(() => "same"),
-    }).handleGenerate("advanced");
+    });
+    await useRenderedHook().handleGenerate("advanced");
 
     expect(mocks.toast).toHaveBeenCalledWith({ title: "配置未变化", variant: "info" });
   });
 
   it("shows validation feedback when generation reports an error", async () => {
-    mocks.bag.storeState.generatedYamlError = "dns yaml invalid";
-    const { handleGenerate } = useRenderedHook({
+    setStoreState({
       nodes: [{ name: "Node A" }],
+      generatedYamlError: "dns yaml invalid",
       generateConfig: vi.fn(() => "after"),
     });
 
-    await handleGenerate("quick");
+    await useRenderedHook().handleGenerate("quick");
 
     expect(mocks.toast).toHaveBeenCalledWith({
       title: "基础和 DNS 配置有错误",
@@ -256,14 +245,12 @@ describe("useHomeActions", () => {
       ];
       mocks.bag.storeState.nodes = [{ name: "Node A" }, { name: "Node B" }];
     });
-    const { handleGenerate } = useRenderedHook({
-      storeSources: pendingSources,
-      parseMultipleSources,
-      clearNodes: vi.fn(),
-    });
+    const clearNodes = vi.fn();
+    setStoreState({ sources: pendingSources, parseMultipleSources, clearNodes });
 
-    await handleGenerate("quick");
+    await useRenderedHook().handleGenerate("quick");
 
+    expect(clearNodes).toHaveBeenCalled();
     expect(parseMultipleSources).toHaveBeenCalledWith(pendingSources);
     expect(mocks.bag.interactions.sourceImported).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -294,11 +281,8 @@ describe("useHomeActions", () => {
       mocks.bag.storeState.sources = [makeSource({ id: "pending-source", parsed: false })];
       mocks.bag.storeState.nodes = [];
     });
-    await useRenderedHook({
-      storeSources: [pendingSource],
-      parseMultipleSources: parseWithoutNodes,
-      clearNodes: vi.fn(),
-    }).handleGenerate("quick");
+    setStoreState({ sources: [pendingSource], parseMultipleSources: parseWithoutNodes });
+    await useRenderedHook().handleGenerate("quick");
 
     expect(mocks.toast).toHaveBeenCalledWith({ title: "未解析到有效节点", variant: "warning" });
     expect(mocks.bag.interactions.configGenerated).toHaveBeenCalledWith(
@@ -309,12 +293,8 @@ describe("useHomeActions", () => {
       mocks.bag.storeState.sources = [makeSource({ id: "pending-source", content: "   " })];
       throw new Error("fetch failed");
     });
-    await expect(
-      useRenderedHook({
-        storeSources: [pendingSource],
-        parseMultipleSources: failedImport,
-      }).handleGenerate("advanced")
-    ).rejects.toThrow("fetch failed");
+    setStoreState({ sources: [pendingSource], parseMultipleSources: failedImport });
+    await expect(useRenderedHook().handleGenerate("advanced")).rejects.toThrow("fetch failed");
 
     expect(mocks.bag.interactions.sourceImported).toHaveBeenCalledWith(
       expect.objectContaining({ mode: "advanced", result: "noInput" })
@@ -326,14 +306,13 @@ describe("useHomeActions", () => {
 
   it("reports no input when generating an empty draft", async () => {
     const generateConfig = vi.fn(() => "mode: rule");
-    const { handleGenerate, hasValidSources } = useRenderedHook({
+    setStoreState({
       generatedYaml: "mode: rule",
-      storeSources: [makeSource({ content: "   ", parsed: false })],
+      sources: [makeSource({ content: "   ", parsed: false })],
       generateConfig,
     });
 
-    expect(hasValidSources).toBe(false);
-    await handleGenerate("advanced");
+    await useRenderedHook().handleGenerate("advanced");
 
     expect(generateConfig).toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith({ title: "配置未变化", variant: "info" });
@@ -345,13 +324,9 @@ describe("useHomeActions", () => {
   it("generates a config from existing source content even when no source is pending", async () => {
     const source = makeSource({ parsed: true, lastParsedContent: "proxies: []" });
     const generateConfig = vi.fn(() => "mode: changed");
-    const { handleGenerate } = useRenderedHook({
-      generatedYaml: "mode: old",
-      storeSources: [source],
-      generateConfig,
-    });
+    setStoreState({ generatedYaml: "mode: old", sources: [source], generateConfig });
 
-    await handleGenerate("quick");
+    await useRenderedHook().handleGenerate("quick");
 
     expect(generateConfig).toHaveBeenCalled();
     expect(mocks.toast).toHaveBeenCalledWith({ title: "已生成配置", variant: "success" });

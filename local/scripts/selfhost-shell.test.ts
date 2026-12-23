@@ -70,7 +70,7 @@ describe("self-host shell scripts", () => {
       trap 'rm -rf "$home"' EXIT
       cat > "$home/.env" <<'ENV'
 SUBBOOST_IMAGE=image
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 APP_URL=http://127.0.0.1:31000
@@ -126,7 +126,7 @@ ENV
       trap 'rm -rf "$home"' EXIT
       cat > "$home/.env" <<'ENV'
 SUBBOOST_IMAGE=image
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 APP_URL=http://127.0.0.1:31000
@@ -173,10 +173,7 @@ ENV
       trap 'rm -rf "$home"' EXIT
       cat > "$home/.env" <<'ENV'
 SUBBOOST_IMAGE=image
-POSTGRES_DB=subboost
-POSTGRES_USER=subboost
-POSTGRES_PASSWORD=password
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 CRON_SECRET=cron
@@ -197,7 +194,6 @@ ENV
             "compose version"*) return 0 ;;
             *" config") return 0 ;;
             *" ps -q app") printf 'app-id\\n'; return 0 ;;
-            *" ps -q db") printf 'db-id\\n'; return 0 ;;
             *" ps -q cron") printf 'cron-id\\n'; return 0 ;;
           esac
         fi
@@ -239,7 +235,7 @@ ENV
       export TMPDIR="$home"
       cat > "$home/.env" <<'ENV'
 SUBBOOST_IMAGE=image
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 APP_URL=http://127.0.0.1:31000
@@ -259,12 +255,12 @@ ENV
           printf '%s\\n' "$*" >> "$docker_calls_file"
           case "$*" in
             "compose version"*) return 0 ;;
-            *" config --services") printf 'app\\ndb\\ncron\\n'; return 0 ;;
+            *" config --services") printf 'app\\ncron\\n'; return 0 ;;
             *" config --format json") printf '{"services":{"app":{"ports":[{"target":3000,"published":"31000","protocol":"tcp"}]}}}\\n'; return 0 ;;
             *" config") return 0 ;;
             *" pull") return 0 ;;
-            *"pg_dump -Fc"*) printf 'custom-dump'; return 0 ;;
-            *"pg_restore --list"*) cat >/dev/null; return 0 ;;
+            *" app node -e "*" backup") printf 'snapshot'; return 0 ;;
+            *" app node -e "*" verify") cat >/dev/null; return 0 ;;
             *" up -d --remove-orphans") return 0 ;;
             *" up -d --no-deps --force-recreate app") return 0 ;;
             *" ps -q app") printf 'app-id\\n'; return 0 ;;
@@ -325,10 +321,7 @@ JSON
 SUBBOOST_RELEASE_URL=file://$release_dir/release.json
 SUBBOOST_IMAGE=old-image
 SUBBOOST_CANDIDATE_IMAGE=old-candidate-image
-POSTGRES_DB=subboost
-POSTGRES_USER=subboost
-POSTGRES_PASSWORD=password
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 CRON_SECRET=cron
@@ -351,11 +344,11 @@ ENV
           printf 'image=%s candidate_image=%s command=%s\\n' "\${SUBBOOST_IMAGE:-}" "\${SUBBOOST_CANDIDATE_IMAGE:-}" "$*" >> "$docker_calls_file"
           case "$*" in
             "compose version"*) return 0 ;;
-            *" config --services") printf 'app\\ndb\\ncron\\n'; return 0 ;;
+            *" config --services") printf 'app\\ncron\\n'; return 0 ;;
             *" config --format json") printf '{"services":{"app":{"ports":[{"target":3000,"published":"31000","protocol":"tcp"}]}}}\\n'; return 0 ;;
             *" config" | *" pull" | *" stop cron app") return 0 ;;
-            *"pg_dump -Fc"*) printf 'custom-dump'; return 0 ;;
-            *"pg_restore --list"* | *"pg_restore --clean"*) cat >/dev/null; return 0 ;;
+            *" app node -e "*" backup") printf 'snapshot'; return 0 ;;
+            *" app node -e "*" verify" | *" app node -e "*" restore") cat >/dev/null; return 0 ;;
             *"candidate-compose.yml up -d --no-deps cron") return 1 ;;
             *" up -d "*) return 0 ;;
             *" ps -q app") printf 'app-id\\n'; return 0 ;;
@@ -388,7 +381,7 @@ ENV
     );
     expect(result.stdout).toMatch(/image=new-image candidate_image=new-image command=compose.*candidate-compose\.yml up -d --no-deps cron$/m);
     expect(result.stdout).toMatch(/image=new-image candidate_image=new-image command=compose.*candidate-compose\.yml stop cron app$/m);
-    expect(result.stdout).toMatch(/image=old-image candidate_image=old-candidate-image command=compose.*old-compose\.yml up -d db$/m);
+    expect(result.stdout).toMatch(/image=old-image candidate_image=old-candidate-image command=compose.*old-compose\.yml run --rm --no-deps -T app node -e /m);
     expect(result.stdout).toMatch(/image=old-image candidate_image=old-candidate-image command=compose.*old-compose\.yml up -d app$/m);
     expect(result.stdout).toMatch(/image=old-image candidate_image=old-candidate-image command=compose.*old-compose\.yml up -d --no-deps cron$/m);
     expect(result.stdout).not.toMatch(/old-compose\.yml.*up -d cron(?:\s|$)/);
@@ -411,10 +404,7 @@ JSON
 SUBBOOST_RELEASE_URL=file://$release_dir/release.json
 SUBBOOST_IMAGE=old-image
 SUBBOOST_CANDIDATE_IMAGE=old-candidate-image
-POSTGRES_DB=subboost
-POSTGRES_USER=subboost
-POSTGRES_PASSWORD=password
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 CRON_SECRET=cron
@@ -444,19 +434,18 @@ ENV
           esac
           case "$*" in
             "compose version"*) return 0 ;;
-            *" config --services") printf 'app\\ndb\\ncron\\n'; return 0 ;;
+            *" config --services") printf 'app\\ncron\\n'; return 0 ;;
             *" config --format json") printf '{"services":{"app":{"ports":[{"target":3000,"published":"31000","protocol":"tcp"}]}}}\\n'; return 0 ;;
             *" config") return 0 ;;
             *" pull")
               printf 'pull_image=%s\\n' "\${SUBBOOST_IMAGE:-}" >> "$docker_log"
               return 0
               ;;
-            *"pg_dump -Fc"*) printf 'custom-dump'; return 0 ;;
-            *"pg_restore --list"*) cat >/dev/null; return 0 ;;
+            *" app node -e "*" backup") printf 'snapshot'; return 0 ;;
+            *" app node -e "*" verify") cat >/dev/null; return 0 ;;
             *" up -d --remove-orphans") return 0 ;;
             *" up -d --no-deps --force-recreate app") return 0 ;;
             *" ps -q app") printf 'app-id\\n'; return 0 ;;
-            *" ps -q db") printf 'db-id\\n'; return 0 ;;
             *" ps -q cron") printf 'cron-id\\n'; return 0 ;;
           esac
         fi
@@ -484,7 +473,6 @@ ENV
     expect(result.stdout).toMatch(/candidate_image=new-image candidate_release_image=new-image command=compose.*candidate-compose\.yml config$/m);
     expect(result.stdout).toMatch(/candidate_image=new-image candidate_release_image=new-image command=compose.*candidate-compose\.yml config --services$/m);
     expect(result.stdout).toMatch(/candidate_image=new-image candidate_release_image=new-image command=compose.*candidate-compose\.yml pull$/m);
-    expect(result.stdout).not.toMatch(/candidate_image=new-image candidate_release_image=new-image command=compose.*candidate-compose\.yml up -d db$/m);
     expect(result.stdout).toMatch(/candidate_image=new-image candidate_release_image=new-image command=compose.*candidate-compose\.yml up -d --no-deps app$/m);
     expect(result.stdout).toMatch(/candidate_image=new-image candidate_release_image=new-image command=compose.*candidate-compose\.yml up -d --no-deps cron$/m);
     expect(result.stdout).toContain("SUBBOOST_IMAGE=new-image");
@@ -493,12 +481,12 @@ ENV
     expect(result.stdout).toContain("SUBBOOST_MANAGER_URL=file://");
     const pullIndex = result.stdout.search(/^command=compose.* pull$/m);
     const pauseIndex = result.stdout.indexOf(" stop cron app");
-    const dumpIndex = result.stdout.indexOf("pg_dump -Fc");
-    const candidateStartIndex = result.stdout.indexOf("candidate-compose.yml", dumpIndex);
+    const backupIndex = result.stdout.indexOf(" run --rm --no-deps -T app node -e ");
+    const candidateStartIndex = result.stdout.indexOf("candidate-compose.yml", backupIndex);
     expect(pullIndex).toBeGreaterThanOrEqual(0);
     expect(pauseIndex).toBeGreaterThan(pullIndex);
-    expect(dumpIndex).toBeGreaterThan(pauseIndex);
-    expect(candidateStartIndex).toBeGreaterThan(dumpIndex);
+    expect(backupIndex).toBeGreaterThan(pauseIndex);
+    expect(candidateStartIndex).toBeGreaterThan(backupIndex);
   }, shellTimeout(10_000));
 
   it("migrates old fixed official update sources to stable latest", () => {
@@ -511,10 +499,7 @@ ENV
       cat > "$home/.env" <<'ENV'
 SUBBOOST_RELEASE_URL=https://github.com/SubBoost/subboost/releases/download/v2.4.0/release.json
 SUBBOOST_IMAGE=old-image
-POSTGRES_DB=subboost
-POSTGRES_USER=subboost
-POSTGRES_PASSWORD=password
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 CRON_SECRET=cron
@@ -553,19 +538,18 @@ JSON
         if [ "$1" = "compose" ]; then
           case "$*" in
             "compose version"*) return 0 ;;
-            *" config --services") printf 'app\\ndb\\ncron\\n'; return 0 ;;
+            *" config --services") printf 'app\\ncron\\n'; return 0 ;;
             *" config --format json") printf '{"services":{"app":{"ports":[{"target":3000,"published":"31000","protocol":"tcp"}]}}}\\n'; return 0 ;;
             *" config") return 0 ;;
             *" pull")
               printf 'pull_image=%s\\n' "\${SUBBOOST_IMAGE:-}" >> "$docker_log"
               return 0
               ;;
-            *"pg_dump -Fc"*) printf 'custom-dump'; return 0 ;;
-            *"pg_restore --list"*) cat >/dev/null; return 0 ;;
+            *" app node -e "*" backup") printf 'snapshot'; return 0 ;;
+            *" app node -e "*" verify") cat >/dev/null; return 0 ;;
             *" up -d --remove-orphans") return 0 ;;
             *" up -d --no-deps --force-recreate app") return 0 ;;
             *" ps -q app") printf 'app-id\\n'; return 0 ;;
-            *" ps -q db") printf 'db-id\\n'; return 0 ;;
             *" ps -q cron") printf 'cron-id\\n'; return 0 ;;
           esac
         fi
@@ -644,32 +628,37 @@ ENV
         . "$ENV_FILE"
         set +a
       }
-      pg_dump() { printf 'custom-dump'; }
-      pg_restore() { cat >/dev/null; }
+      docker() {
+        case "$*" in
+          *" backup") printf 'snapshot' ;;
+          *" verify") cat >/dev/null ;;
+        esac
+      }
+      : > "$COMPOSE_FILE"
       cat > "$ENV_FILE" <<'ENV'
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=file:/data/subboost.db
 ENV
       for i in $(seq -w 1 12); do
-        : > "$BACKUP_DIR/subboost-20240101T0000\${i}Z.dump"
+        : > "$BACKUP_DIR/subboost-20240101T0000\${i}Z.db"
         : > "$BACKUP_DIR/subboost-20240101T0000\${i}Z.env"
       done
       backup_cmd >/dev/null
-      sql_count="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'subboost-*.dump' | wc -l | tr -d '[:space:]')"
+      db_count="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'subboost-*.db' | wc -l | tr -d '[:space:]')"
       env_count="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'subboost-*.env' | wc -l | tr -d '[:space:]')"
       unsafe_files="$(find "$BACKUP_DIR" -maxdepth 1 -type f ! -perm 600 | wc -l | tr -d '[:space:]')"
       unsafe_dirs="$(find "$BACKUP_DIR" -maxdepth 0 -type d ! -perm 700 | wc -l | tr -d '[:space:]')"
-      printf 'sql=%s env=%s unsafe_files=%s unsafe_dirs=%s\\n' "$sql_count" "$env_count" "$unsafe_files" "$unsafe_dirs"
-      [ "$sql_count" = "10" ]
+      printf 'db=%s env=%s unsafe_files=%s unsafe_dirs=%s\\n' "$db_count" "$env_count" "$unsafe_files" "$unsafe_dirs"
+      [ "$db_count" = "10" ]
       [ "$env_count" = "10" ]
       ${POSIX_BACKUP_MODE_ASSERTIONS}
-      [ ! -e "$BACKUP_DIR/subboost-20240101T000001Z.dump" ]
+      [ ! -e "$BACKUP_DIR/subboost-20240101T000001Z.db" ]
       [ ! -e "$BACKUP_DIR/subboost-20240101T000001Z.env" ]
     `;
 
     const result = runBash(script);
 
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("sql=10 env=10");
+    expect(result.stdout).toContain("db=10 env=10");
     if (process.platform !== "win32") {
       expect(result.stdout).toContain("unsafe_files=0 unsafe_dirs=0");
     }

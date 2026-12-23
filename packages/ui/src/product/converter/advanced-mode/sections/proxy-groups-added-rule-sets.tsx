@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { ArrowRight, Check, Pencil, Trash2, X } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@subboost/ui/components/ui/button";
 import { IconButton } from "@subboost/ui/components/ui/icon-button";
 import {
@@ -33,6 +34,7 @@ import {
   type RuleSetDraft as StoreRuleSetDraft,
 } from "@subboost/ui/store/config-store";
 import { getGeneratedPolicyTargetContext } from "@subboost/ui/store/config-store/generated-policy-targets";
+import { selectCustomGroupsWithoutAdvanced } from "@subboost/ui/store/config-store/source-selectors";
 import {
   RULE_EDIT_ACTIONS_CLASS,
   RULE_EDIT_PRIMARY_FIELD_CLASS,
@@ -86,14 +88,27 @@ export function ProxyGroupsAddedRuleSets({
     updateModuleRule,
     removeModuleRule,
     moveModuleRule,
-    generatedYaml,
-  } = useConfigStore();
+    policyContext,
+  } = useConfigStore(
+    useShallow((state) => ({
+      enabledProxyGroups: state.enabledProxyGroups,
+      hiddenProxyGroups: state.hiddenProxyGroups,
+      customRuleSets: state.customRuleSets,
+      builtinRuleEdits: state.builtinRuleEdits,
+      customProxyGroups: selectCustomGroupsWithoutAdvanced(state),
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      toggleProxyGroup: state.toggleProxyGroup,
+      updateModuleRule: state.updateModuleRule,
+      removeModuleRule: state.removeModuleRule,
+      moveModuleRule: state.moveModuleRule,
+      policyContext: getGeneratedPolicyTargetContext(state.generatedYaml),
+    })),
+  );
 
   const [editingKey, setEditingKey] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState<RuleSetDraft | null>(null);
   const api = useProductApiAdapter();
   const operation = useRuleSetOperation(JSON.stringify([editingKey, draft, customRuleSets]));
-  const policyContext = React.useMemo(() => getGeneratedPolicyTargetContext(generatedYaml), [generatedYaml]);
   const literalTargetNames = React.useMemo(() => [
     ...customProxyGroups.map((group) => group.name), ...(policyContext?.availablePolicyTargets || []),
   ], [customProxyGroups, policyContext]);

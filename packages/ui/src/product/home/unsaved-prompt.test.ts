@@ -23,7 +23,7 @@ vi.mock("@subboost/ui/store/config-store", () => ({
 }));
 
 import { useUIStore, useUnappliedInputGuard } from "@subboost/ui/store/ui-store";
-import { UnsavedPrompt, markDraftSaved } from "./unsaved-prompt";
+import { UnsavedPrompt, isDraftUnchanged, markDraftSaved } from "./unsaved-prompt";
 
 const WARNING = "您有未保存的配置更改，确定要离开吗？";
 
@@ -110,6 +110,45 @@ describe("UnsavedPrompt", () => {
 
     useUIStore.getState().changeUnappliedInputCount(-1);
     expect(leave().preventDefault).not.toHaveBeenCalled();
+  });
+
+  it("lets another subscription replace the editor only while the user has nothing to lose", () => {
+    const empty = draft({
+      sources: [{ id: "1", content: "  " }],
+      customRules: [],
+      customRuleSets: [],
+      customProxyGroups: [],
+      dialerProxyGroups: [],
+    });
+    mocks.storeState = empty;
+    expect(isDraftUnchanged()).toBe(true);
+
+    // Never saved: any content counts, but settings alone do not.
+    mocks.storeState = { ...empty, dnsYaml: "dns: {}" };
+    expect(isDraftUnchanged()).toBe(true);
+    for (const content of [
+      { nodes: [{ name: "node-1" }] },
+      { sources: [{ id: "1", content: "https://example.com/sub" }] },
+      { customRules: [{ id: "rule" }] },
+      { customRuleSets: [{ id: "set" }] },
+      { customProxyGroups: [{ id: "group" }] },
+      { dialerProxyGroups: [{ id: "dialer" }] },
+    ]) {
+      mocks.storeState = { ...empty, ...content };
+      expect(isDraftUnchanged()).toBe(false);
+    }
+
+    // Once saved, every change counts.
+    const saved = { ...empty, nodes: [{ name: "node-1" }], dnsYaml: "" };
+    mocks.storeState = saved;
+    markDraftSaved();
+    expect(isDraftUnchanged()).toBe(true);
+    mocks.storeState = { ...saved, dnsYaml: "dns: {}" };
+    expect(isDraftUnchanged()).toBe(false);
+
+    mocks.storeState = saved;
+    useUIStore.getState().changeUnappliedInputCount(1);
+    expect(isDraftUnchanged()).toBe(false);
   });
 
   it("does not warn without pending work and skips automation environments", () => {

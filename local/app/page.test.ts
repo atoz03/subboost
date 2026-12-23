@@ -114,6 +114,12 @@ describe("local home page adapter", () => {
     await adapter.loadSubscription("space id");
     expect((fetch as any).mock.calls.at(-1)[0]).toBe("/api/subscriptions/space%20id");
 
+    mocks.readJsonResponse.mockResolvedValueOnce({ subscriptions: [{ id: "sub-1", isPrimary: false }] });
+    await expect(localHomeAdapter.listSubscriptions!()).resolves.toEqual([{ id: "sub-1", isPrimary: false }]);
+    expect(fetch).toHaveBeenLastCalledWith("/api/subscriptions", { cache: "no-store" });
+    mocks.readJsonResponse.mockResolvedValueOnce({});
+    await expect(localHomeAdapter.listSubscriptions!()).resolves.toEqual([]);
+
     await adapter.subscription.saveSubscription({ isEditing: false, subscriptionId: null, payload: { name: "new" } });
     expect((fetch as any).mock.calls.at(-1)[0]).toBe("/api/subscriptions");
     expect((fetch as any).mock.calls.at(-1)[1]).toEqual(expect.objectContaining({ method: "POST" }));

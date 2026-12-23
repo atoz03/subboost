@@ -5,6 +5,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import type { ConfigActions, ConfigState } from "./config-store/definitions";
+import type { SetAndGenerateConfig } from "./config-store/store-types";
 import { initialState } from "./config-store/definitions";
 import { computeGeneratedYamlResult } from "./config-store/generated-yaml";
 import { createSourceActions } from "./config-store/source-actions";
@@ -33,6 +34,7 @@ export {
 } from "./config-store/definitions";
 export type {
   ConfigActions,
+  ConfigEditOptions,
   ConfigState,
   BuiltinRuleEdits,
   CustomRuleSet,
@@ -44,6 +46,9 @@ export type {
 } from "./config-store/definitions";
 export type { CustomProxyGroup } from "@subboost/core/types/config";
 
+/** Generating takes longer than one frame once there are a hundred nodes, so it waits for a pause in typing. */
+const TYPING_PAUSE_MS = 250;
+
 let activeConfigDraftStorageName = CONFIG_DRAFT_GUEST_STORAGE_NAME;
 const configDraftStorage = createSafeConfigDraftStorage();
 
@@ -52,9 +57,25 @@ export const useConfigStore = create<ConfigState & ConfigActions>()(
     (set, get) => {
       type StoreState = ConfigState & ConfigActions;
 
-      const setAndGenerateConfig = (
-        updater: (state: StoreState) => Partial<StoreState> | StoreState
-      ) => {
+      let pendingGeneration: ReturnType<typeof setTimeout> | undefined;
+
+      const setAndGenerateConfig: SetAndGenerateConfig = (updater, options) => {
+        const hadPendingGeneration = pendingGeneration !== undefined;
+        clearTimeout(pendingGeneration);
+        pendingGeneration = undefined;
+
+        if (options?.typing) {
+          set(updater);
+          pendingGeneration = setTimeout(() => {
+            pendingGeneration = undefined;
+            get().generateConfig();
+          }, TYPING_PAUSE_MS);
+          return;
+        }
+
+        // Several edits look up names in the generated configuration, so it must not lag behind them.
+        if (hadPendingGeneration) get().generateConfig();
+
         set((state) => {
           const patch = updater(state);
           if (patch === state) return state;

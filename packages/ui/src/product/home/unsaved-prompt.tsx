@@ -32,6 +32,29 @@ export function markDraftSaved(signature = getDraftSignature(useConfigStore.getS
   useUIStore.getState().setSavedDraftSignature(signature);
 }
 
+/** Whether there is anything to lose. Settings alone do not count: the browser keeps those as a draft. */
+function hasContent(state: ConfigState): boolean {
+  return (
+    state.nodes.length > 0 ||
+    state.sources.some((source) => source.content.trim()) ||
+    state.customRules.length > 0 ||
+    state.customRuleSets.length > 0 ||
+    state.customProxyGroups.length > 0 ||
+    state.dialerProxyGroups.length > 0
+  );
+}
+
+/**
+ * Whether the editor can be replaced without losing the user's work: no dialog holds input, and the
+ * config is still the one last loaded, saved or started from.
+ */
+export function isDraftUnchanged(): boolean {
+  const { savedDraftSignature, unappliedInputCount } = useUIStore.getState();
+  if (unappliedInputCount > 0) return false;
+  const state = useConfigStore.getState();
+  return savedDraftSignature === null ? !hasContent(state) : savedDraftSignature === getDraftSignature(state);
+}
+
 function hasUnsavedWork(state: ConfigState): boolean {
   if (useUIStore.getState().unappliedInputCount > 0) return true;
   if (state.sources.some(isSourcePendingImport)) return true;

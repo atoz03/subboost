@@ -1,7 +1,8 @@
 "use client";
 
 import type { HomeSurfaceAdapter } from "@subboost/ui/product/home/home-surface";
-import { readSourceImportResponse } from "@subboost/ui/product/client-response";
+import type { HomeSubscriptionListItem } from "@subboost/ui/product/home/use-default-subscription";
+import { readJsonResponse, readSourceImportResponse } from "@subboost/ui/product/client-response";
 import { createRulesProductApi } from "@subboost/ui/product/api-adapter";
 import { LOCAL_AUTO_UPDATE_POLICY } from "@local/lib/auto-update-policy";
 import { withCsrfHeaders } from "@subboost/ui/lib/csrf";
@@ -38,6 +39,11 @@ export const localHomeAdapter: HomeSurfaceAdapter = {
     rules: createRulesProductApi({ fetchImpl: csrfAwareFetch }),
   },
   loadSubscription: (id) => fetch(`/api/subscriptions/${encodeURIComponent(id)}`, { cache: "no-store" }),
+  listSubscriptions: async () => {
+    const response = await fetch("/api/subscriptions", { cache: "no-store" });
+    const data = await readJsonResponse<{ subscriptions?: HomeSubscriptionListItem[] }>(response, "加载订阅失败");
+    return data.subscriptions ?? [];
+  },
   subscription: {
     loginHref: "/login",
     autoUpdateIntervalPolicy: LOCAL_AUTO_UPDATE_POLICY,

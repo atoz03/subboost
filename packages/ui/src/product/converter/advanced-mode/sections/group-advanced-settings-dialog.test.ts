@@ -116,7 +116,6 @@ function renderDialog(overrides: Record<number, unknown> = {}, props: Record<str
         groupName: "⚡ 自动选择",
         groupType: "select",
         listenerTarget: TARGET,
-        conflictState: CONFLICT_STATE,
         onSave: vi.fn(),
         ...props,
       } as any)
@@ -159,6 +158,7 @@ describe("GroupAdvancedSettingsDialog", () => {
   });
   beforeEach(() => {
     vi.clearAllMocks();
+    useConfigStore.setState(CONFLICT_STATE);
   });
 
   it("reuses the nested proxy-group type menu for load-balance strategies", () => {

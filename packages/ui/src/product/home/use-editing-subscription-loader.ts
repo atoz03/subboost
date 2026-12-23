@@ -38,6 +38,7 @@ export function useEditingSubscriptionLoader({
   userId,
   authChecked = true,
   loadSubscription,
+  canReplaceDraft,
   loginHref = "/login",
   setCopied,
   setEditingSubscription,
@@ -72,6 +73,7 @@ export function useEditingSubscriptionLoader({
       if (previousEditId.current) {
         useConfigStore.getState().reset();
         useConfigStore.getState().generateConfig();
+        markDraftSaved();
         setEditingSubscription(null);
         setSubscriptionName("");
         setSubscriptionUrl("");
@@ -524,6 +526,8 @@ export function useEditingSubscriptionLoader({
           proxyGroupAdvanced: proxyGroupAdvancedFromCfg,
         });
 
+        if (canReplaceDraft?.() === false) return;
+
         // 重置后批量写入，避免中间状态触发重复生成
         useConfigStore.getState().reset();
         revision = useConfigStore.getState().draftRevision;
@@ -616,14 +620,15 @@ export function useEditingSubscriptionLoader({
           title: e instanceof Error ? e.message : "加载订阅失败",
           variant: "destructive",
         });
-        setEditingSubscription(null);
+        // An optional load leaves the editor as it was, with the subscription its content belongs to.
+        if (!canReplaceDraft) setEditingSubscription(null);
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [authChecked, userId, editSubscriptionId, loadSubscription, loginHref, setCopied, setEditingSubscription, setStoreSources, setSubscriptionName, setSubscriptionUrl]);
+  }, [authChecked, userId, editSubscriptionId, loadSubscription, canReplaceDraft, loginHref, setCopied, setEditingSubscription, setStoreSources, setSubscriptionName, setSubscriptionUrl]);
 
   return isLoadingEditingSubscription;
 }

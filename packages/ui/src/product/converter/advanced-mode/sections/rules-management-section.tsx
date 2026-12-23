@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { ArrowDown, ArrowUp, ListOrdered } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Badge } from "@subboost/ui/components/ui/badge";
 import { confirmDialog } from "@subboost/ui/components/ui/confirm-dialog";
 import { Input } from "@subboost/ui/components/ui/input";
@@ -14,6 +15,7 @@ import {
 } from "@subboost/core/generator/rules";
 import { useConfigStore } from "@subboost/ui/store/config-store";
 import { getGeneratedPolicyTargetContext } from "@subboost/ui/store/config-store/generated-policy-targets";
+import { selectCustomGroupsWithoutAdvanced } from "@subboost/ui/store/config-store/source-selectors";
 import { SectionHeader } from "../section-header";
 
 function clamp(value: number, min: number, max: number): number {
@@ -53,13 +55,27 @@ export function RulesManagementSection({
     experimentalCnUseCnRuleSet,
     ruleProviderBaseUrl,
     ruleOrder,
-    generatedYaml,
     setRuleOrder,
-  } = useConfigStore();
+    policyContext,
+  } = useConfigStore(
+    useShallow((state) => ({
+      enabledProxyGroups: state.enabledProxyGroups,
+      customRules: state.customRules,
+      customProxyGroups: selectCustomGroupsWithoutAdvanced(state),
+      customRuleSets: state.customRuleSets,
+      builtinRuleEdits: state.builtinRuleEdits,
+      proxyGroupNameOverrides: state.proxyGroupNameOverrides,
+      cnIpNoResolve: state.cnIpNoResolve,
+      experimentalCnUseCnRuleSet: state.experimentalCnUseCnRuleSet,
+      ruleProviderBaseUrl: state.ruleProviderBaseUrl,
+      ruleOrder: state.ruleOrder,
+      setRuleOrder: state.setRuleOrder,
+      policyContext: getGeneratedPolicyTargetContext(state.generatedYaml),
+    })),
+  );
   const [orderDrafts, setOrderDrafts] = React.useState<Record<string, string>>({});
   const allRulesMode = ruleOrder.length === 0 || hasFullRuleOrderKeys(ruleOrder);
 
-  const policyContext = React.useMemo(() => getGeneratedPolicyTargetContext(generatedYaml), [generatedYaml]);
   const entries = React.useMemo(
     () =>
       buildGeneratedRuleEntries({

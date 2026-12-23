@@ -70,7 +70,9 @@ vi.mock("@subboost/ui/components/ui/switch", () => ({
 }));
 vi.mock("@subboost/ui/components/ui/toaster", () => ({ toast: mocks.toast }));
 vi.mock("@subboost/core/node-name-template", () => ({ DEFAULT_NODE_NAME_TEMPLATE: "[{tag}] {name}" }));
-vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: () => mocks.store }));
+vi.mock("@subboost/ui/store/config-store", () => ({
+  useConfigStore: Object.assign((selector: any) => selector(mocks.store), { getState: () => mocks.store }),
+}));
 vi.mock("@subboost/ui/product/interactions", () => ({ useProductInteractionAdapter: () => mocks.interactions }));
 vi.mock("../section-header", () => ({
   SectionHeader: (props: any) => {
@@ -237,25 +239,30 @@ describe("NodeManagementSection", () => {
     expect(setters[4]).toHaveBeenCalledWith(true);
 
     renderSection({ 5: { Beta: "" } });
-    mocks.captures.nodeList.commitListenerPort("Beta");
+    mocks.captures.nodeList.commitListenerPort("Beta", " ");
     expect(mocks.store.setListenerPort).toHaveBeenCalledWith("Beta", null);
+    expect((stateMock.setters[5] as any).lastValue).toEqual({});
 
+    mocks.store.setListenerPort.mockClear();
     renderSection({ 5: { Beta: "70000" } });
-    mocks.captures.nodeList.commitListenerPort("Beta");
-    expect(stateMock.setters[6]).toHaveBeenCalledWith(expect.any(Function));
+    mocks.captures.nodeList.commitListenerPort("Beta", "70000");
+    expect((stateMock.setters[6] as any).lastValue).toEqual({ Beta: "监听端口需为 1-65535 的整数。" });
 
     renderSection({ 5: { Beta: "7891" } });
-    mocks.captures.nodeList.commitListenerPort("Beta");
-    expect(stateMock.setters[6]).toHaveBeenCalledWith(expect.any(Function));
+    mocks.captures.nodeList.commitListenerPort("Beta", "7891");
+    expect((stateMock.setters[6] as any).lastValue).toEqual({ Beta: "监听端口冲突：7891" });
+    expect(mocks.store.setListenerPort).not.toHaveBeenCalled();
 
     renderSection({ 5: { Beta: "7893" }, 6: { Beta: "old" } });
-    mocks.captures.nodeList.commitListenerPort("Beta");
+    mocks.captures.nodeList.commitListenerPort("Beta", " 7893 ");
     expect(mocks.store.setListenerPort).toHaveBeenCalledWith("Beta", 7893);
+    expect((stateMock.setters[5] as any).lastValue).toEqual({});
+    expect((stateMock.setters[6] as any).lastValue).toEqual({});
     expect(mocks.interactions.listenerPortConfigured).toHaveBeenCalledWith({ mode: "advanced" });
 
     mocks.store.listenerPorts = {};
     renderSection({ 5: {}, 6: {} });
-    mocks.captures.nodeList.commitListenerPort("NoPort");
+    mocks.captures.nodeList.commitListenerPort("NoPort", "");
     expect(mocks.store.setListenerPort).toHaveBeenCalledWith("NoPort", null);
 
     mocks.captures.bulkDialog.onClearListenerPortUiState([" Beta ", "Beta", "", "[HK] Alpha"]);
@@ -484,6 +491,23 @@ describe("NodeManagementSection", () => {
     ];
     renderSection();
     expect(mocks.captures.autoProcessingDialog.hasProxyProviders).toBe(true);
+  });
+
+  it("checks ports and positions against the state at the time of the edit", () => {
+    renderSection();
+    const list = mocks.captures.nodeList;
+    mocks.store.listenerPorts = { "[HK] Alpha": 7893, Beta: 7892 };
+    mocks.store.nodes = [nodes[1], nodes[0]];
+
+    list.commitListenerPort("Beta", "7893");
+    list.moveNode("Beta", "up");
+    expect(mocks.store.setListenerPort).not.toHaveBeenCalled();
+    expect(mocks.store.setNodeOrder).not.toHaveBeenCalled();
+
+    list.commitListenerPort("Beta", "7891");
+    list.moveNode("Beta", "down");
+    expect(mocks.store.setListenerPort).toHaveBeenCalledWith("Beta", 7891);
+    expect(mocks.store.setNodeOrder).toHaveBeenCalledWith("Beta", 2, ["Beta", "[HK] Alpha"]);
   });
 
   it("ignores empty listener-port cleanup requests and keeps unchanged cleanup state", () => {

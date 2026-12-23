@@ -1,123 +1,192 @@
-import path from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { FAKE_DOCKER, publicRoot, readItems, writeDatabaseLikeStoppedApp } from "./selfhost-shell.test-helpers";
 
-const publicRoot = path.resolve(__dirname, "../..");
+const SHELL_TEST_TIMEOUT_MS = 30_000;
 
-type BackupFailure = "none" | "verify" | "read" | "dump" | "write" | "empty" | "drain";
-// "compose" covers installations that still run the bundled db service; "external" covers external PostgreSQL.
-type DatabaseMode = "compose" | "external";
+let home: string;
+let database: string;
+let dockerLog: string;
 
-function runBackupScenario(failure: BackupFailure, mode: DatabaseMode, managedInstall = false) {
-  return spawnSync("bash", ["-lc", "exec \"$BASH\" -s"], {
+beforeEach(() => {
+  home = mkdtempSync(path.join(tmpdir(), "subboost-backup-"));
+  database = path.join(home, "volume", "subboost.db");
+  dockerLog = path.join(home, "docker.log");
+  mkdirSync(path.dirname(database));
+  writeFileSync(dockerLog, "");
+  writeFileSync(path.join(home, "docker-compose.yml"), "");
+  writeFileSync(path.join(home, ".env"), "DATABASE_URL=file:/data/subboost.db\nENCRYPTION_KEY=key\nSUBBOOST_PORT=31000\n");
+});
+
+afterEach(() => {
+  rmSync(home, { recursive: true, force: true });
+});
+
+function runManager(command: string, stubs = "") {
+  return spawnSync("bash", ["-lc", 'exec "$BASH" -s'], {
     cwd: publicRoot,
     encoding: "utf8",
-    timeout: 30_000,
-    env: { ...process.env, LC_ALL: "C.UTF-8" },
+    timeout: SHELL_TEST_TIMEOUT_MS,
+    env: {
+      ...process.env,
+      APP_DATABASE: database,
+      DOCKER_LOG: dockerLog,
+      LC_ALL: "C.UTF-8",
+      SUBBOOST_DOCTOR_HEALTH_ATTEMPTS: "1",
+      SUBBOOST_HOME: home,
+      SUBBOOST_SCRIPT_SOURCE_ONLY: "1",
+    },
     input: `
       set -Eeuo pipefail
-      home="$(mktemp -d)"
-      trap 'rm -rf "$home"' EXIT
-      export SUBBOOST_SCRIPT_SOURCE_ONLY=1 SUBBOOST_HOME="$home"
       source local/scripts/subboost.sh
-      failure="${failure}"
-      sudo_do() {
-        if [ "$1" = "cat" ] && [ "$failure" = "read" ]; then return 29; fi
-        if [ "$1" = "tee" ] && [ "$failure" = "write" ]; then return 37; fi
-        "$@"
-      }
-      cat() {
-        if [ "$#" -eq 0 ] && [ "$failure" = "drain" ]; then return 31; fi
-        command cat "$@"
-      }
-      mode="${mode}"
-      export DATABASE_URL="postgresql://fixture"
-      fake_dump() {
-        if [ "${managedInstall}" = "true" ]; then
-          printf 'example PostgreSQL dump'
-        elif [ "$failure" != "empty" ]; then
-          dd if=/dev/zero bs=1048576 count=2 2>/dev/null
-        fi
-        if [ "$failure" = "dump" ]; then return 23; fi
-      }
-      fake_list() {
-        head -c 16 >/dev/null
-        if [ "$failure" = "verify" ]; then return 17; fi
-      }
-      compose() {
-        case "$*" in
-          "config --services")
-            if [ "$mode" = "compose" ]; then printf 'app\\ndb\\ncron\\n'; else printf 'app\\ncron\\n'; fi
-            ;;
-          *"pg_dump -Fc"*) [ "$mode" = "compose" ] || return 98; fake_dump ;;
-          *"pg_restore --list"*) [ "$mode" = "compose" ] || return 98; fake_list ;;
-          *) return 99 ;;
-        esac
-      }
-      pg_dump() { [ "$mode" = "external" ] && [ "$*" = "-Fc --dbname=$DATABASE_URL" ] || return 97; fake_dump; }
-      pg_restore() { [ "$mode" = "external" ] && [ "$*" = "--list" ] || return 97; fake_list; }
-      if [ "${managedInstall}" = "true" ]; then
-        is_root() { return 0; }
-        setfacl() {
-          [ "$#" = 4 ] && [ "$1" = "-m" ] && [ "$3" = "--" ] && [ -f "$4" ] || return 78
-          printf 'acl=%s:%s\\n' "$2" "$(basename -- "$4")"
-        }
-        date() { printf '20260101T000000Z\\n'; }
-        mkdir "$BACKUP_DIR"
-        printf '4711\\n' > "$WEB_UPDATE_OWNER"
-        printf 'APP_URL=http://127.0.0.1:31000\\n' > "$home/new.env"
-        atomic_install_file "$home/new.env" "$ENV_FILE" 600
-        create_verified_dump "$BACKUP_DIR/update-rollback-20260101T000000Z.dump"
-        backup_cmd
-        cmp "$home/new.env" "$ENV_FILE"
-        cmp "$ENV_FILE" "$BACKUP_DIR/subboost-20260101T000000Z.env"
-        [ -s "$BACKUP_DIR/update-rollback-20260101T000000Z.dump" ]
-        [ -s "$BACKUP_DIR/subboost-20260101T000000Z.dump" ]
-        exit 0
-      fi
-      output="$home/backup.dump"
-      if create_verified_dump "$output"; then status=0; else status=$?; fi
-      printf 'status=%s\\n' "$status"
-      if [ -f "$output" ]; then
-        printf 'output_bytes=%s\\n' "$(wc -c < "$output" | tr -d '[:space:]')"
-      fi
-      if [ -e "$output.partial" ]; then printf 'partial_exists\\n'; fi
+      sudo_do() { "$@"; }
+      curl() { return 0; }
+      ${FAKE_DOCKER}
+      ${stubs}
+      ${command}
     `,
   });
 }
 
-describe.each(["compose", "external"] as const)("self-host backup verification (%s database)", (mode) => {
-  it("keeps the recorded installer able to read files written by the root updater", () => {
-    const result = runBackupScenario("none", mode, true);
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toMatch(/^acl=u:4711:r--:\.env\.candidate\.\d+$/m);
-    expect(result.stdout).toContain("acl=u:4711:r--:update-rollback-20260101T000000Z.dump.partial");
-    expect(result.stdout).toContain("acl=u:4711:r--:subboost-20260101T000000Z.dump.partial");
-    expect(result.stdout).toContain("acl=u:4711:r--:subboost-20260101T000000Z.env");
-  });
+function backupFiles(prefix: string): string[] {
+  const directory = path.join(home, "backups");
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((name) => name.startsWith(prefix))
+    .map((name) => path.join(directory, name));
+}
 
-  it("accepts a large dump when the directory verifier reads only a prefix", () => {
-    const result = runBackupScenario("none", mode);
+describe("self-host database backup", () => {
+  it("includes data that is still only in the write-ahead log, together with the settings", () => {
+    writeDatabaseLikeStoppedApp(database, ["first", "second"]);
+
+    const result = runManager("backup_cmd");
+
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain("status=0");
-    expect(result.stdout).toContain("output_bytes=2097152");
-    expect(result.stdout).not.toContain("partial_exists");
-    expect(result.stdout).not.toContain("Backup verification failed");
-  });
+    const files = backupFiles("subboost-");
+    expect(files.map((file) => path.extname(file)).sort()).toEqual([".db", ".env"]);
+    const [backup] = files.filter((file) => file.endsWith(".db"));
+    const [settings] = files.filter((file) => file.endsWith(".env"));
+    expect(readItems(backup!)).toEqual(["first", "second"]);
+    expect(readFileSync(settings!, "utf8")).toBe(readFileSync(path.join(home, ".env"), "utf8"));
+    expect(result.stdout).toContain(`Restore it with: subboost restore ${backup}`);
+    // The app keeps running, and its database is only read.
+    expect(readFileSync(dockerLog, "utf8")).not.toMatch(/ stop | up /);
+    expect(readItems(database)).toEqual(["first", "second"]);
+  }, SHELL_TEST_TIMEOUT_MS);
 
   it.each([
-    ["verify", "verify=17"],
-    ["read", "read=29"],
-    ["dump", "pg_dump=23"],
-    ["write", "write=37"],
-    ["empty", "Backup failed"],
-    ["drain", "verify=1"],
-  ] as const)("rejects %s failures and removes the partial dump", (failure, message) => {
-    const result = runBackupScenario(failure, mode);
+    ["a failed write", 'sudo_do() { [ "$1" != tee ] || return 37; "$@"; }', "write=37"],
+    ["a truncated copy", 'sudo_do() { if [ "$1" = tee ]; then head -c 6000 > "$2"; cat > /dev/null; else "$@"; fi; }', "verify=1"],
+    ["an empty copy", 'sudo_do() { if [ "$1" = tee ]; then cat > /dev/null; else "$@"; fi; }', "verify=1"],
+    ["an unreadable copy", 'sudo_do() { [ "$1" != cat ] || return 29; "$@"; }', "read=29"],
+  ])("rejects %s and removes the partial file", (_name, stub, message) => {
+    writeDatabaseLikeStoppedApp(database, ["first"]);
+
+    const result = runManager('if create_verified_backup "$BACKUP_DIR/test.db"; then echo status=0; else echo status=1; fi', stub);
+
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain("status=1");
     expect(result.stdout).toContain(message);
-    expect(result.stdout).not.toContain("output_bytes=");
-    expect(result.stdout).not.toContain("partial_exists");
-  });
+    expect(backupFiles("test.db")).toEqual([]);
+  }, SHELL_TEST_TIMEOUT_MS);
+
+  it("fails when the data volume has no database", () => {
+    const result = runManager("backup_cmd");
+
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("Backup failed: snapshot=1");
+    expect(backupFiles("subboost-")).toEqual([]);
+    expect(existsSync(database)).toBe(false);
+  }, SHELL_TEST_TIMEOUT_MS);
+});
+
+describe("self-host database restore", () => {
+  function createBackup(names: string[]): string {
+    const source = path.join(home, "source.db");
+    writeDatabaseLikeStoppedApp(source, names);
+    const backup = path.join(home, "chosen backup.db");
+    const result = runManager(`APP_DATABASE='${source}'; create_verified_backup '${backup}'`);
+    if (result.status !== 0) throw new Error(result.stderr);
+    writeFileSync(dockerLog, "");
+    return backup;
+  }
+
+  it("replaces newer data while app and cron are stopped, and keeps a copy of it", () => {
+    const backup = createBackup(["kept"]);
+    writeDatabaseLikeStoppedApp(database, ["kept", "newer"]);
+    expect(existsSync(`${database}-wal`)).toBe(true);
+
+    const result = runManager(`restore_cmd '${backup}'`);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readItems(database)).toEqual(["kept"]);
+    expect(backupFiles("before-restore-").map(readItems)).toEqual([["kept", "newer"]]);
+    const calls = readFileSync(dockerLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.replace(/^.*docker-compose\.yml /, ""));
+    expect(calls.slice(0, calls.indexOf("up -d --no-deps cron") + 1)).toEqual([
+      "run --rm --no-deps -T app database-verify",
+      "stop cron app",
+      "run --rm --no-deps -T app database-backup",
+      "run --rm --no-deps -T app database-verify",
+      "run --rm --no-deps -T app database-restore",
+      "up -d app",
+      "up -d --no-deps cron",
+    ]);
+  }, SHELL_TEST_TIMEOUT_MS);
+
+  it("replaces a damaged database that can no longer be backed up", () => {
+    const backup = createBackup(["kept"]);
+    writeFileSync(database, Buffer.alloc(8192, 7));
+
+    const result = runManager(`restore_cmd '${backup}'`);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("The current database could not be saved first.");
+    expect(readItems(database)).toEqual(["kept"]);
+    expect(backupFiles("before-restore-")).toEqual([]);
+  }, SHELL_TEST_TIMEOUT_MS);
+
+  it.each([
+    ["is missing", null],
+    ["is not a database", "not a database"],
+    ["is empty", ""],
+  ])("changes nothing when the chosen file %s", (_name, content) => {
+    writeDatabaseLikeStoppedApp(database, ["current"]);
+    const chosen = path.join(home, "chosen.db");
+    if (content !== null) writeFileSync(chosen, content);
+
+    const result = runManager(`restore_cmd '${chosen}'`);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`Not a usable SubBoost backup: ${chosen}. Nothing was changed.`);
+    expect(readFileSync(dockerLog, "utf8")).not.toMatch(/ stop | up |database-restore/);
+    expect(readItems(database)).toEqual(["current"]);
+  }, SHELL_TEST_TIMEOUT_MS);
+
+  it("keeps app and cron stopped when the database cannot be replaced", () => {
+    const backup = createBackup(["kept"]);
+    writeDatabaseLikeStoppedApp(database, ["current"]);
+
+    const result = runManager(`restore_cmd '${backup}'`, "restore_database() { return 1; }");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("app and cron stay stopped");
+    expect(readFileSync(dockerLog, "utf8")).toMatch(/ stop cron app$/m);
+    expect(readFileSync(dockerLog, "utf8")).not.toMatch(/ up /);
+    expect(readItems(database)).toEqual(["current"]);
+  }, SHELL_TEST_TIMEOUT_MS);
+
+  it("explains its usage without a file", () => {
+    const result = runManager("restore_cmd");
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Usage: subboost restore <backup.db>");
+    expect(readFileSync(dockerLog, "utf8")).toBe("");
+  }, SHELL_TEST_TIMEOUT_MS);
 });

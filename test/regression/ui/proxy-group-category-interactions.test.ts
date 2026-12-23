@@ -58,7 +58,8 @@ vi.mock("@subboost/ui/components/ui/dropdown-menu", () => ({
 }));
 vi.mock("@subboost/ui/components/ui/switch", () => ({ Switch: () => null }));
 vi.mock("@subboost/ui/components/ui/toaster", () => ({ toast: mocks.toast }));
-vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: () => mocks.store }));
+vi.mock("@subboost/ui/store/config-store", () => ({ useConfigStore: (selector: any) => selector(mocks.store) }));
+vi.mock("zustand/react/shallow", () => ({ useShallow: (selector: any) => selector }));
 vi.mock("../../../packages/ui/src/product/converter/advanced-mode/sections/proxy-groups-custom-groups-panel", () => ({
   ProxyGroupsCustomGroupsPanel: () => null,
 }));

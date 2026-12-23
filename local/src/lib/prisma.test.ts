@@ -1,87 +1,141 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PrismaClient } from "../generated/prisma";
 
-const mocks = vi.hoisted(() => ({
-  PrismaClient: vi.fn(),
-  PrismaPg: vi.fn(),
-}));
+type GlobalWithPrisma = { localPrisma?: PrismaClient };
 
-async function loadPrismaModule(env: { DATABASE_URL?: string; NODE_ENV?: string }, existing?: unknown) {
+const globalWithPrisma = globalThis as GlobalWithPrisma;
+
+let root: string;
+
+async function loadPrisma(): Promise<PrismaClient> {
   vi.resetModules();
-  vi.doMock("@prisma/adapter-pg", () => ({ PrismaPg: mocks.PrismaPg }));
-  vi.doMock("../generated/prisma", () => ({ PrismaClient: mocks.PrismaClient }));
-
-  vi.stubEnv("DATABASE_URL", env.DATABASE_URL);
-  vi.stubEnv("NODE_ENV", env.NODE_ENV);
-  if (existing === undefined) {
-    delete (globalThis as { localPrisma?: unknown }).localPrisma;
-  } else {
-    (globalThis as { localPrisma?: unknown }).localPrisma = existing;
-  }
-
-  return import("./prisma");
+  return (await import("./prisma")).prisma;
 }
 
-describe("local prisma singleton", () => {
-  const originalDatabaseUrl = process.env.DATABASE_URL;
-  const originalNodeEnv = process.env.NODE_ENV;
-
+describe("local SQLite client", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.PrismaPg.mockImplementation(function PrismaPg(this: { adapterOptions: unknown }, options: unknown) {
-      this.adapterOptions = options;
-    });
-    mocks.PrismaClient.mockImplementation(function PrismaClient(this: { clientOptions: unknown }, options: unknown) {
-      this.clientOptions = options;
-    });
+    root = mkdtempSync(join(tmpdir(), "subboost-sqlite-"));
+    delete globalWithPrisma.localPrisma;
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("DATABASE_URL", `file:${join(root, "data", "nested", "subboost.db")}`);
   });
 
-  afterEach(() => {
-    vi.stubEnv("DATABASE_URL", originalDatabaseUrl);
-    vi.stubEnv("NODE_ENV", originalNodeEnv);
+  afterEach(async () => {
+    await globalWithPrisma.localPrisma?.$disconnect();
+    delete globalWithPrisma.localPrisma;
     vi.unstubAllEnvs();
-    delete (globalThis as { localPrisma?: unknown }).localPrisma;
-    vi.doUnmock("@prisma/adapter-pg");
-    vi.doUnmock("../generated/prisma");
+    rmSync(root, { recursive: true, force: true });
   });
 
-  it("creates a development client with a trimmed configured database URL", async () => {
-    const mod = await loadPrismaModule({
-      DATABASE_URL: " postgresql://local.example/db ",
-      NODE_ENV: "development",
-    });
+  it("creates the missing data directory on the first query, not on import", async () => {
+    const prisma = await loadPrisma();
+    expect(existsSync(join(root, "data"))).toBe(false);
 
-    expect(mocks.PrismaPg).toHaveBeenCalledWith({ connectionString: "postgresql://local.example/db" });
-    expect(mocks.PrismaClient).toHaveBeenCalledWith({
-      adapter: expect.objectContaining({ adapterOptions: { connectionString: "postgresql://local.example/db" } }),
-      log: ["warn", "error"],
-    });
-    expect((globalThis as { localPrisma?: unknown }).localPrisma).toBe(mod.prisma);
+    await prisma.$queryRaw`SELECT 1`;
+
+    expect(existsSync(join(root, "data", "nested", "subboost.db"))).toBe(true);
   });
 
-  it("reuses an existing global client in non-production mode", async () => {
-    const existing = { reused: true };
-    const mod = await loadPrismaModule({ DATABASE_URL: "postgresql://ignored/db", NODE_ENV: "test" }, existing);
+  it("opens the database in WAL mode with a busy timeout and enforced foreign keys", async () => {
+    const prisma = await loadPrisma();
 
-    expect(mod.prisma).toBe(existing);
-    expect(mocks.PrismaClient).not.toHaveBeenCalled();
-    expect((globalThis as { localPrisma?: unknown }).localPrisma).toBe(existing);
+    await expect(prisma.$queryRawUnsafe("PRAGMA journal_mode")).resolves.toEqual([{ journal_mode: "wal" }]);
+    await expect(prisma.$queryRawUnsafe("PRAGMA busy_timeout")).resolves.toEqual([{ timeout: BigInt(5000) }]);
+    await expect(prisma.$queryRawUnsafe("PRAGMA foreign_keys")).resolves.toEqual([{ foreign_keys: BigInt(1) }]);
   });
 
-  it("uses the default URL and avoids global caching in production", async () => {
-    const mod = await loadPrismaModule({ DATABASE_URL: "   ", NODE_ENV: "production" });
+  it("leaves all data in the database file when the process exits", async () => {
+    const otherListeners = process.listeners("exit");
+    const databasePath = join(root, "data", "nested", "subboost.db");
+    const prisma = await loadPrisma();
+    await prisma.$executeRaw`CREATE TABLE "Note" ("text" TEXT)`;
+    expect(existsSync(`${databasePath}-wal`)).toBe(true);
 
-    expect(mocks.PrismaPg).toHaveBeenCalledWith({
-      connectionString: "postgresql://subboost_local_dev:subboost_local_dev_password@localhost:5432/subboost_local_dev?schema=public",
+    for (const listener of process.listeners("exit")) {
+      if (!otherListeners.includes(listener)) listener.call(process, 0);
+    }
+
+    expect(existsSync(`${databasePath}-wal`)).toBe(false);
+  });
+
+  it("ignores URL parameters, like Prisma Migrate does", async () => {
+    vi.stubEnv("DATABASE_URL", ` file:${join(root, "app.db")}?connection_limit=1 `);
+    const prisma = await loadPrisma();
+
+    await prisma.$queryRaw`SELECT 1`;
+
+    expect(existsSync(join(root, "app.db"))).toBe(true);
+  });
+
+  it("rejects a PostgreSQL URL without printing its password", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubEnv("DATABASE_URL", "postgresql://subboost:secret-password@db.example/subboost");
+    const prisma = await loadPrisma();
+
+    const error = await prisma.$queryRaw`SELECT 1`.then(
+      () => null,
+      (reason: Error) => reason
+    );
+
+    expect(error?.message).toContain("DATABASE_URL must be a SQLite file URL");
+    expect(error?.message).not.toContain("secret-password");
+  });
+
+  it("requires DATABASE_URL outside development", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubEnv("DATABASE_URL", "  ");
+    const prisma = await loadPrisma();
+
+    await expect(prisma.$queryRaw`SELECT 1`).rejects.toThrow("DATABASE_URL is required");
+  });
+
+  it.each(["production", "development"])("shares one client per process in %s", async (nodeEnv) => {
+    vi.stubEnv("NODE_ENV", nodeEnv);
+
+    expect(await loadPrisma()).toBe(await loadPrisma());
+  });
+
+  it("keeps a query from another request out of an open transaction", async () => {
+    const prisma = await loadPrisma();
+    await prisma.$executeRaw`CREATE TABLE "Entry" ("name" TEXT NOT NULL)`;
+    let otherWrite!: Promise<number>;
+    let otherRead!: Promise<unknown>;
+
+    const transaction = prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`INSERT INTO "Entry" ("name") VALUES ('rolled back')`;
+      otherRead = prisma.$queryRaw`SELECT "name" FROM "Entry"`.then((rows) => rows);
+      otherWrite = prisma.$executeRaw`INSERT INTO "Entry" ("name") VALUES ('other request')`.then((count) => count);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      throw new Error("roll back");
     });
-    expect(mocks.PrismaClient).toHaveBeenCalledWith({
-      adapter: expect.objectContaining({
-        adapterOptions: {
-          connectionString: "postgresql://subboost_local_dev:subboost_local_dev_password@localhost:5432/subboost_local_dev?schema=public",
-        },
-      }),
-      log: ["error"],
+
+    await expect(transaction).rejects.toThrow("roll back");
+    await expect(otherRead).resolves.toEqual([]);
+    await expect(otherWrite).resolves.toBe(1);
+    await expect(prisma.$queryRaw`SELECT "name" FROM "Entry"`).resolves.toEqual([{ name: "other request" }]);
+  });
+
+  it("keeps working after a transaction fails to commit", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const prisma = await loadPrisma();
+    await prisma.$executeRaw`CREATE TABLE "Parent" ("id" INTEGER PRIMARY KEY)`;
+    await prisma.$executeRaw`
+      CREATE TABLE "Child" ("parentId" INTEGER REFERENCES "Parent"("id") DEFERRABLE INITIALLY DEFERRED)
+    `;
+
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`INSERT INTO "Child" ("parentId") VALUES (1)`;
+      })
+    ).rejects.toThrow();
+
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`INSERT INTO "Parent" ("id") VALUES (2)`;
     });
-    expect((globalThis as { localPrisma?: unknown }).localPrisma).toBeUndefined();
-    expect(mod.prisma).toEqual(expect.objectContaining({ clientOptions: expect.any(Object) }));
+    await expect(prisma.$queryRaw`SELECT "id" FROM "Parent"`).resolves.toEqual([{ id: 2 }]);
+    await expect(prisma.$queryRaw`SELECT "parentId" FROM "Child"`).resolves.toEqual([]);
   });
 });

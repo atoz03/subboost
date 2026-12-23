@@ -1,6 +1,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { FileCode, Globe, Heart, Loader2, Upload } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { Button } from "@subboost/ui/components/ui/button";
 import { Input } from "@subboost/ui/components/ui/input";
 import { Card } from "@subboost/ui/components/ui/card";
@@ -74,7 +75,14 @@ export function TemplatesSection({ templateUpload }: Props) {
   const [pickerSearch, setPickerSearch] = React.useState("");
   const [pickerApplyingId, setPickerApplyingId] = React.useState<string | null>(null);
 
-  const { template: selectedTemplate, setTemplate, applyTemplateConfig, setAppliedTemplateId } = useConfigStore();
+  const { template: selectedTemplate, setTemplate, applyTemplateConfig, setAppliedTemplateId } = useConfigStore(
+    useShallow((state) => ({
+      template: state.template,
+      setTemplate: state.setTemplate,
+      applyTemplateConfig: state.applyTemplateConfig,
+      setAppliedTemplateId: state.setAppliedTemplateId,
+    })),
+  );
   const { user } = useUserStore();
   const templateApi = useProductApiAdapter().templates;
   const interactions = useProductInteractionAdapter();

@@ -26,12 +26,12 @@ describe("local job lease", () => {
   afterEach(() => vi.useRealTimers());
 
   it("acquires only when the conditional database upsert returns a row", async () => {
-    mocks.prisma.$queryRaw
-      .mockResolvedValueOnce([{ name: "local-cron", ownerToken: "owner", expiresAt: new Date() }])
-      .mockResolvedValueOnce([]);
+    mocks.prisma.$queryRaw.mockResolvedValueOnce([{ name: "local-cron" }]).mockResolvedValueOnce([]);
 
-    await expect(acquireLocalJobLease({ name: "local-cron", leaseMs: 300_000 })).resolves.toMatchObject({
+    await expect(acquireLocalJobLease({ name: "local-cron", leaseMs: 300_000 })).resolves.toEqual({
       name: "local-cron",
+      ownerToken: expect.any(String),
+      expiresAt: new Date("2026-07-16T00:05:00.000Z"),
     });
     await expect(acquireLocalJobLease({ name: "local-cron", leaseMs: 300_000 })).resolves.toBeNull();
   });

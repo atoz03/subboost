@@ -6,7 +6,6 @@ const { spawnSync } = require("node:child_process");
 const DEFAULT_IMAGE_REPOSITORY = process.env.GITHUB_REPOSITORY_OWNER
   ? `ghcr.io/${process.env.GITHUB_REPOSITORY_OWNER}/subboost`
   : "ghcr.io/subboost/subboost";
-const DEFAULT_WEB_UPDATE_REPOSITORY = "SubBoost/subboost";
 const DEFAULT_OUTPUT = path.join("dist", "release-assets");
 const MANAGER_ASSET_NAME = "subboost-manager";
 const INSTALLER_DEFAULTS = [
@@ -178,16 +177,6 @@ function bundleManager(publicRoot) {
   return manager.replace(moduleMarker, () => readScript("subboost-maintenance.sh").trimEnd());
 }
 
-// A fork's web updates must follow the repository that publishes its own releases.
-function withWebUpdateRepository(manager, baseUrl) {
-  const repository = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/releases\/download\//.exec(baseUrl)?.[1];
-  if (!repository || repository.toLowerCase() === DEFAULT_WEB_UPDATE_REPOSITORY.toLowerCase()) return manager;
-  const marker = `WEB_UPDATE_REPOSITORY="${DEFAULT_WEB_UPDATE_REPOSITORY}"`;
-  const count = manager.split(marker).length - 1;
-  if (count !== 1) throw new Error(`Expected exactly one ${marker} in the release manager, found ${count}.`);
-  return manager.replace(marker, `WEB_UPDATE_REPOSITORY="${repository}"`);
-}
-
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -256,7 +245,7 @@ function createBundle(publicRoot, args) {
   const output = path.resolve(publicRoot, args.output);
   const manifest = buildManifest(publicRoot, args);
   if (args.dryRun) return { manifest, output };
-  const manager = withWebUpdateRepository(bundleManager(publicRoot), args.baseUrl);
+  const manager = bundleManager(publicRoot);
 
   fs.rmSync(output, { force: true, recursive: true });
   fs.mkdirSync(output, { recursive: true });

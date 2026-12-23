@@ -82,7 +82,7 @@ vi.mock("@subboost/ui/components/ui/switch-field", () => ({
 vi.mock("@subboost/ui/components/ui/toaster", () => ({ toast: mocks.toast }));
 vi.mock("@subboost/core/node-name-template", () => ({ DEFAULT_NODE_NAME_TEMPLATE: "[{tag}] {name}" }));
 vi.mock("@subboost/ui/store/config-store", () => ({
-  useConfigStore: Object.assign(() => mocks.store, { getState: () => mocks.store }),
+  useConfigStore: Object.assign((selector: any) => selector(mocks.store), { getState: () => mocks.store }),
 }));
 vi.mock("@subboost/ui/product/interactions", () => ({
   useProductInteractionAdapter: () => mocks.interactions,
@@ -166,7 +166,6 @@ function renderAdvancedDialog(overrides: Record<number, unknown> = {}, props: Re
       groupName: "Auto",
       groupType: "select",
       listenerTarget: { kind: "module", id: "auto" },
-      conflictState: { dnsYaml: "", mixedPort: 7890, listenerPorts: {}, groupListeners: [] },
       onSave,
       ...props,
     } as any));
@@ -249,6 +248,7 @@ describe("UI component coverage: node management", () => {
 describe("UI component coverage: group advanced settings dialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.store = { dnsYaml: "", mixedPort: 7890, listenerPorts: {}, groupListeners: [], sharedHealthChecks: false };
   });
 
   it("does not rebuild its draft while closed", () => {

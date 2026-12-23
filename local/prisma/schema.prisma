@@ -4,7 +4,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
 }
 
 model LocalAdmin {
@@ -18,7 +18,6 @@ model LocalAdmin {
 
   subscriptions Subscription[]
   sessions      LocalSession[]
-  templates      LocalTemplate[]
 }
 
 model LocalSession {
@@ -37,31 +36,16 @@ model LocalSession {
   @@index([expiresAt])
 }
 
-model LocalTemplate {
-  id              String   @id @default(cuid())
-  ownerId         String
-  name            String
-  description     String?
-  encryptedConfig String   @db.Text
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
-
-  owner LocalAdmin @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-
-  @@index([ownerId])
-  @@index([updatedAt])
-}
-
 model Subscription {
   id                            String    @id @default(cuid())
   ownerId                       String
   name                          String
   token                         String    @unique
   isPrimary                     Boolean   @default(false)
-  encryptedUrls                 String    @db.Text
-  encryptedNodes                String    @db.Text
-  encryptedConfig               String    @db.Text
-  encryptedSubscriptionInfo     String?   @db.Text
+  encryptedUrls                 String
+  encryptedNodes                String
+  encryptedConfig               String
+  encryptedSubscriptionInfo     String?
   autoUpdateInterval            Int?
   cacheExpiresAt                DateTime?
   lastAccessedAt                DateTime?
@@ -79,7 +63,7 @@ model Subscription {
 model SubscriptionAutoUpdateState {
   subscriptionId           String    @id
   externalFailureCount     Int       @default(0)
-  failureSourceState       String?   @db.Text
+  failureSourceState       String?
   lastFailedAt             DateTime?
   lastAttemptedAt          DateTime?
   nodeQuotaFailureCount    Int       @default(0)
