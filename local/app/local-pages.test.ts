@@ -158,7 +158,7 @@ describe("local app pages and adapters", () => {
     vi.stubGlobal("fetch", fetchMock);
     mocks.readJsonResponse.mockResolvedValueOnce({ subscriptions: [{ id: "sub-1" }] }).mockResolvedValueOnce({}).mockResolvedValueOnce({
       ok: true,
-    });
+    }).mockResolvedValueOnce({ subscription: { id: "sub-2" } });
 
     renderToStaticMarkup(React.createElement(DashboardPage));
     const adapter = mocks.dashboardAdapter;
@@ -172,6 +172,7 @@ describe("local app pages and adapters", () => {
     await expect(adapter.fetchSubscriptions()).resolves.toEqual([{ id: "sub-1" }]);
     await expect(adapter.deleteSubscription("sub 1")).resolves.toBeUndefined();
     await expect(adapter.refreshSubscription("sub 1")).resolves.toEqual({ ok: true });
+    await expect(adapter.duplicateSubscription("sub 1")).resolves.toEqual({ id: "sub-2" });
     await expect(adapter.updateSubscriptionSettings("sub 1", { name: "Sub" })).resolves.toBeUndefined();
     expect(
       adapter.resolveDownloadUrl({
@@ -189,6 +190,7 @@ describe("local app pages and adapters", () => {
       expect.objectContaining({ method: "DELETE", headers: {} })
     );
     expect(fetchMock).toHaveBeenCalledWith("/api/subscriptions/sub%201/refresh", expect.objectContaining({ method: "POST" }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/subscriptions?duplicate=sub%201", expect.objectContaining({ method: "POST" }));
     expect(fetchMock).toHaveBeenCalledWith("/api/subscriptions/sub%201", expect.objectContaining({ method: "PUT" }));
   });
 

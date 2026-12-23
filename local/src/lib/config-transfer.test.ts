@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { EMPTY_FORM_NODE_SOURCE, writeFormNodes } from "@subboost/core/subscription/form-node-source";
 import { initialState, type ConfigState } from "@subboost/ui/store/config-store/definitions";
 import { buildConfigTransferDocument, parseConfigTransferDocument } from "./config-transfer";
 
@@ -68,6 +69,35 @@ describe("local config transfer", () => {
       listenerPorts: state.listenerPorts,
       proxyGroupOrder: state.proxyGroupOrder,
     });
+  });
+
+  it("round-trips form node sources and rejects ones the source list cannot render", () => {
+    const sources: ConfigState["sources"] = [
+      {
+        id: "form",
+        type: "yaml",
+        formNodeSource: true,
+        content: writeFormNodes([{ name: "内网", type: "socks5", server: "192.0.2.1", port: 1080 }]),
+      },
+      { id: "empty-form", type: "yaml", formNodeSource: true, content: EMPTY_FORM_NODE_SOURCE },
+    ];
+    const document = buildConfigTransferDocument({ ...initialState, sources });
+    expect(parseConfigTransferDocument(structuredClone(document)).workspace?.sources).toEqual(sources);
+
+    for (const broken of [
+      { type: "url", content: "https://example.com/sub" },
+      { formNodeSource: "yes" },
+      { content: "" },
+      { content: "proxies: [" },
+      { content: "proxies: {}" },
+      { content: "proxies: [null]" },
+      { content: "proxies: [{ type: socks5 }]" },
+      { content: "proxies: [{ name: a, type: vmess }]" },
+      { content: "proxies: [{ name: a, type: constructor }]" },
+    ]) {
+      const invalid = { ...document, workspace: { ...document.workspace, sources: [{ ...sources[0], ...broken }] } };
+      expect(() => parseConfigTransferDocument(invalid), JSON.stringify(broken)).toThrow("sources[0] 无效");
+    }
   });
 
   it("round-trips shared health checks with the exported configuration", () => {

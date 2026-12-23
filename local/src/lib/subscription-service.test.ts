@@ -4,6 +4,7 @@ import {
   buildSubscriptionFetchCallbacks,
   createSubscription,
   deleteSubscription,
+  duplicateSubscription,
   formatSubscription,
   formatSubscriptionDetail,
   generateSubscriptionYaml,
@@ -172,6 +173,27 @@ function row(overrides: Partial<SubscriptionRow> = {}): SubscriptionRow {
 }
 
 describe("local subscription service", () => {
+  it("duplicates saved content with a new link and fresh runtime state", async () => {
+    const source = row({ name: `${"甲".repeat(96)}😀甲甲` });
+    mocks.prisma.subscription.findFirst.mockResolvedValueOnce(source);
+    mocks.getAppUrl.mockReturnValue("http://127.0.0.1:3001");
+    mocks.prisma.subscription.create.mockImplementationOnce(async ({ data }) => row({
+      ...data, id: "new-id", isPrimary: false, autoUpdateState: null,
+      cacheExpiresAt: null, lastAccessedAt: null, lastUpdatedAt: null,
+    }));
+    const duplicate = await duplicateSubscription(source.ownerId, source.id);
+    expect(duplicate?.name).toBe(`${"甲".repeat(96)} 副本`);
+    expect(duplicate?.subscriptionUrl).not.toBe(formatSubscription(source).subscriptionUrl);
+    expect(mocks.prisma.subscription.create).toHaveBeenLastCalledWith({
+      data: {
+        ownerId: source.ownerId, name: duplicate?.name, token: duplicate?.token,
+        encryptedUrls: source.encryptedUrls, encryptedNodes: source.encryptedNodes,
+        encryptedConfig: source.encryptedConfig, encryptedSubscriptionInfo: source.encryptedSubscriptionInfo,
+        autoUpdateInterval: source.autoUpdateInterval,
+      },
+      include: { autoUpdateState: true },
+    });
+  });
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getAppUrl.mockReturnValue("http://127.0.0.1:3001");
@@ -297,7 +319,8 @@ describe("local subscription service", () => {
 
     mocks.prisma.subscription.findFirst.mockResolvedValueOnce(null);
     await expect(getSubscription("owner-1", "missing")).resolves.toBeNull();
-
+    mocks.prisma.subscription.findFirst.mockResolvedValueOnce(null);
+    await expect(duplicateSubscription("owner-2", "sub-1")).resolves.toBeNull();
     await expect(deleteSubscription("owner-1", "sub-1")).resolves.toBe(true);
     expect(mocks.prisma.subscription.delete).toHaveBeenCalledWith({ where: { id: "sub-1" } });
 
@@ -572,6 +595,37 @@ describe("local subscription service", () => {
     expect(savedConfig.customProxyGroups).toEqual([
       expect.objectContaining({ id: "migrated-filtered-home", name: "Home" }),
     ]);
+  });
+
+  it("migrates legacy filtered groups when an owner duplicates an old subscription", async () => {
+    mocks.prisma.subscription.findFirst.mockResolvedValueOnce(
+      row({
+        encryptedConfig: JSON.stringify({
+          sources: [{ id: "source-1", type: "url", content: "https://example.com/sub" }],
+          smartNodeMatchingEnabled: false,
+          filteredProxyGroups: [{ id: "home", name: "Home", enabled: true, groupType: "select", sourceIds: ["source-1"] }],
+          customRules: [{ id: "rule-1", type: "DOMAIN-SUFFIX", value: "example.com", target: "Home" }],
+        }),
+      })
+    );
+
+    await duplicateSubscription("owner-1", "sub-1");
+
+    expect(mocks.prisma.subscription.findFirst).toHaveBeenLastCalledWith({ where: { id: "sub-1", ownerId: "owner-1" } });
+    const createCall = mocks.prisma.subscription.create.mock.calls.at(-1)?.[0];
+    expect(createCall.data.ownerId).toBe("owner-1");
+    const savedConfig = JSON.parse(createCall.data.encryptedConfig);
+    expect(savedConfig).not.toHaveProperty("filteredProxyGroups");
+    expect(savedConfig).toMatchObject({
+      smartNodeMatchingEnabled: false,
+      customProxyGroups: [{
+        id: "migrated-filtered-home",
+        name: "Home",
+        memberSource: "filtered-nodes",
+        advanced: { sourceIds: ["source-1"] },
+      }],
+      customRules: [{ target: "Home" }],
+    });
   });
 
   it("builds fetch callbacks for refresh source imports", async () => {

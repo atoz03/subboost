@@ -9,6 +9,7 @@ import { SwitchField } from "@subboost/ui/components/ui/switch-field";
 import { toast } from "@subboost/ui/components/ui/toaster";
 import { withCsrfHeaders } from "@subboost/ui/lib/csrf";
 import { useUserStore } from "@subboost/ui/store/user-store";
+import { LocalUpdateCard } from "@local/components/local-update-card";
 
 type LocalUserSummary = {
   id: string;
@@ -204,6 +205,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
+        {user && <LocalUpdateCard />}
         <Card className="xl:col-span-1">
           <CardHeader className="flex flex-row items-center gap-3 space-y-0">
             <div className="rounded-lg bg-indigo-500/20 p-2 text-indigo-300">

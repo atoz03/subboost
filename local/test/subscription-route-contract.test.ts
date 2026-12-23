@@ -5,6 +5,7 @@ import { validateCsrfToken } from "@local/lib/session";
 import {
   createSubscription,
   deleteSubscription,
+  duplicateSubscription,
   generateSubscriptionYaml,
   getSubscription,
   listSubscriptions,
@@ -28,6 +29,7 @@ vi.mock("@local/lib/session", () => ({
 vi.mock("@local/lib/subscription-service", () => ({
   createSubscription: vi.fn(),
   deleteSubscription: vi.fn(),
+  duplicateSubscription: vi.fn(),
   generateSubscriptionYaml: vi.fn(),
   getSubscription: vi.fn(),
   listSubscriptions: vi.fn(),
@@ -86,6 +88,13 @@ function jsonRequest(url: string, body: unknown): Request {
   });
 }
 
+function duplicateRequest(id: string): Request {
+  return new Request(`http://local.test/api/subscriptions?duplicate=${id}`, {
+    method: "POST",
+    headers: { "x-subboost-csrf": "csrf-token" },
+  });
+}
+
 async function readJson(response: Response): Promise<Record<string, unknown>> {
   return (await response.json()) as Record<string, unknown>;
 }
@@ -129,6 +138,21 @@ describe("local subscription routes", () => {
     expect(createResponse.status).toBe(201);
     expect(await readJson(createResponse)).toEqual({ subscription });
     expect(createSubscription).toHaveBeenCalledWith("admin-1", fullConfigPayload);
+  });
+
+  it("duplicates only subscriptions owned by the signed-in account", async () => {
+    vi.mocked(duplicateSubscription).mockResolvedValueOnce({ ...subscription, id: "sub-2" } as never);
+    const duplicateResponse = await pluralCollectionRoute.POST(duplicateRequest("sub-1"));
+    expect(duplicateResponse.status).toBe(201);
+    expect(await readJson(duplicateResponse)).toEqual({ subscription: { ...subscription, id: "sub-2" } });
+    expect(duplicateSubscription).toHaveBeenLastCalledWith("admin-1", "sub-1");
+
+    vi.mocked(getCurrentAdmin).mockResolvedValue({ id: "admin-2", username: "other" });
+    vi.mocked(duplicateSubscription).mockResolvedValueOnce(null);
+    const foreignResponse = await pluralCollectionRoute.POST(duplicateRequest("sub-1"));
+    expect(foreignResponse.status).toBe(404);
+    expect(duplicateSubscription).toHaveBeenLastCalledWith("admin-2", "sub-1");
+    expect(createSubscription).not.toHaveBeenCalled();
   });
 
   it("rejects subscription bodies above 16 MiB", async () => {
@@ -203,13 +227,16 @@ describe("local subscription routes", () => {
       params
     );
 
-    for (const response of [createResponse, updateResponse, deleteResponse, refreshResponse]) {
+    const duplicateResponse = await pluralCollectionRoute.POST(duplicateRequest("sub-1"));
+
+    for (const response of [createResponse, updateResponse, deleteResponse, refreshResponse, duplicateResponse]) {
       expect(response.status).toBe(403);
       await expect(readJson(response)).resolves.toEqual({
         error: "CSRF validation failed.",
         code: "FORBIDDEN",
       });
     }
+    expect(duplicateSubscription).not.toHaveBeenCalled();
   });
 
   it("rejects unauthenticated protected subscription routes before service calls", async () => {
@@ -226,7 +253,11 @@ describe("local subscription routes", () => {
     const deleteResponse = await pluralItemRoute.DELETE(new Request("http://local.test/api/subscriptions/sub-1"), params);
     const refreshResponse = await pluralRefreshRoute.POST(new Request("http://local.test/api/subscriptions/sub-1/refresh"), params);
 
-    for (const response of [listResponse, createResponse, getResponse, updateResponse, deleteResponse, refreshResponse]) {
+    const duplicateResponse = await pluralCollectionRoute.POST(duplicateRequest("sub-1"));
+
+    for (const response of [
+      listResponse, createResponse, getResponse, updateResponse, deleteResponse, refreshResponse, duplicateResponse,
+    ]) {
       expect(response.status).toBe(401);
       await expect(readJson(response)).resolves.toEqual({
         error: "Authentication required.",
@@ -236,6 +267,7 @@ describe("local subscription routes", () => {
 
     expect(listSubscriptions).not.toHaveBeenCalled();
     expect(createSubscription).not.toHaveBeenCalled();
+    expect(duplicateSubscription).not.toHaveBeenCalled();
     expect(getSubscription).not.toHaveBeenCalled();
     expect(updateSubscription).not.toHaveBeenCalled();
     expect(deleteSubscription).not.toHaveBeenCalled();

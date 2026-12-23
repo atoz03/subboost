@@ -8,7 +8,7 @@ type BackupFailure = "none" | "verify" | "read" | "dump" | "write" | "empty" | "
 // "compose" covers installations that still run the bundled db service; "external" covers external PostgreSQL.
 type DatabaseMode = "compose" | "external";
 
-function runBackupScenario(failure: BackupFailure, mode: DatabaseMode = "compose") {
+function runBackupScenario(failure: BackupFailure, mode: DatabaseMode, managedInstall = false) {
   return spawnSync("bash", ["-lc", "exec \"$BASH\" -s"], {
     cwd: publicRoot,
     encoding: "utf8",
@@ -33,7 +33,9 @@ function runBackupScenario(failure: BackupFailure, mode: DatabaseMode = "compose
       mode="${mode}"
       export DATABASE_URL="postgresql://fixture"
       fake_dump() {
-        if [ "$failure" != "empty" ]; then
+        if [ "${managedInstall}" = "true" ]; then
+          printf 'example PostgreSQL dump'
+        elif [ "$failure" != "empty" ]; then
           dd if=/dev/zero bs=1048576 count=2 2>/dev/null
         fi
         if [ "$failure" = "dump" ]; then return 23; fi
@@ -54,6 +56,25 @@ function runBackupScenario(failure: BackupFailure, mode: DatabaseMode = "compose
       }
       pg_dump() { [ "$mode" = "external" ] && [ "$*" = "-Fc --dbname=$DATABASE_URL" ] || return 97; fake_dump; }
       pg_restore() { [ "$mode" = "external" ] && [ "$*" = "--list" ] || return 97; fake_list; }
+      if [ "${managedInstall}" = "true" ]; then
+        is_root() { return 0; }
+        setfacl() {
+          [ "$#" = 4 ] && [ "$1" = "-m" ] && [ "$3" = "--" ] && [ -f "$4" ] || return 78
+          printf 'acl=%s:%s\\n' "$2" "$(basename -- "$4")"
+        }
+        date() { printf '20260101T000000Z\\n'; }
+        mkdir "$BACKUP_DIR"
+        printf '4711\\n' > "$WEB_UPDATE_OWNER"
+        printf 'APP_URL=http://127.0.0.1:31000\\n' > "$home/new.env"
+        atomic_install_file "$home/new.env" "$ENV_FILE" 600
+        create_verified_dump "$BACKUP_DIR/update-rollback-20260101T000000Z.dump"
+        backup_cmd
+        cmp "$home/new.env" "$ENV_FILE"
+        cmp "$ENV_FILE" "$BACKUP_DIR/subboost-20260101T000000Z.env"
+        [ -s "$BACKUP_DIR/update-rollback-20260101T000000Z.dump" ]
+        [ -s "$BACKUP_DIR/subboost-20260101T000000Z.dump" ]
+        exit 0
+      fi
       output="$home/backup.dump"
       if create_verified_dump "$output"; then status=0; else status=$?; fi
       printf 'status=%s\\n' "$status"
@@ -66,6 +87,15 @@ function runBackupScenario(failure: BackupFailure, mode: DatabaseMode = "compose
 }
 
 describe.each(["compose", "external"] as const)("self-host backup verification (%s database)", (mode) => {
+  it("keeps the recorded installer able to read files written by the root updater", () => {
+    const result = runBackupScenario("none", mode, true);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/^acl=u:4711:r--:\.env\.candidate\.\d+$/m);
+    expect(result.stdout).toContain("acl=u:4711:r--:update-rollback-20260101T000000Z.dump.partial");
+    expect(result.stdout).toContain("acl=u:4711:r--:subboost-20260101T000000Z.dump.partial");
+    expect(result.stdout).toContain("acl=u:4711:r--:subboost-20260101T000000Z.env");
+  });
+
   it("accepts a large dump when the directory verifier reads only a prefix", () => {
     const result = runBackupScenario("none", mode);
     expect(result.status, result.stderr).toBe(0);

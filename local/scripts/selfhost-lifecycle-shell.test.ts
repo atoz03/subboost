@@ -4,12 +4,13 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const publicRoot = path.resolve(__dirname, "../..");
+const externalDatabaseUrl = "postgresql://subboost:password@db.example:5432/subboost";
 
 function shellTimeout(defaultMs: number): number {
   return process.platform === "win32" ? 120_000 : defaultMs;
 }
 
-function runRollbackScenario(restoreFails: boolean) {
+function runRollbackScenario(restoreFails: boolean, webUpdate = false, externalDatabase = false) {
   const script = `
     set -Eeuo pipefail
     home="$(mktemp -d)"
@@ -19,7 +20,7 @@ function runRollbackScenario(restoreFails: boolean) {
     cat > "$home/release/release.json" <<'JSON'
 {"image":"new-image","composeUrl":"compose.yml","managerUrl":"manager"}
 JSON
-    printf 'services:\n  app: {}\n  db: {}\n  cron: {}\n' > "$home/release/compose.yml"
+    printf 'services:\n  app: {}\n  ${externalDatabase ? "" : "db: {}\n  "}cron: {}\n' > "$home/release/compose.yml"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$home/release/manager"
     cat > "$home/.env" <<ENV
 SUBBOOST_RELEASE_URL=file://$home/release/release.json
@@ -27,7 +28,7 @@ SUBBOOST_IMAGE=old-image
 POSTGRES_DB=subboost
 POSTGRES_USER=subboost
 POSTGRES_PASSWORD=password
-DATABASE_URL=postgresql://subboost:password@db:5432/subboost?schema=public
+DATABASE_URL=${externalDatabase ? externalDatabaseUrl : "postgresql://subboost:password@db:5432/subboost?schema=public"}
 ENCRYPTION_KEY=key
 JWT_SECRET=jwt
 CRON_SECRET=cron
@@ -35,12 +36,14 @@ APP_URL=http://127.0.0.1:31000
 SUBBOOST_PORT=31000
 ENV
     : > "$home/docker-compose.yml"
+    ${webUpdate ? ': > "$home/docker-compose.web-update.yml"; export SUBBOOST_WEB_UPDATE=1' : ""}
     export SUBBOOST_SCRIPT_SOURCE_ONLY=1
     export SUBBOOST_HOME="$home"
     export SUBBOOST_BIN="$home/bin/subboost"
     export SUBBOOST_DOCTOR_HEALTH_ATTEMPTS=1
     export SUBBOOST_DOCTOR_HEALTH_INTERVAL_SECONDS=0
     source local/scripts/subboost.sh
+    ${webUpdate ? 'WEB_UPDATE_LOCK="$home/lock"; : > "$WEB_UPDATE_LOCK"; flock() { [ "$*" = "-n 9" ]; }' : ""}
     sudo_do() { "$@"; }
     read_env_file() { cat "$ENV_FILE"; }
     log="$home/docker.log"
@@ -51,7 +54,7 @@ ENV
       printf '%s\n' "$*" >> "$log"
       if [ "$1" = "compose" ]; then
         case "$*" in
-          *" config --services") printf 'app\ndb\ncron\n'; return 0 ;;
+          *" config --services") printf 'app\n${externalDatabase ? "" : "db\n"}cron\n'; return 0 ;;
           *" config --format json") printf '{"services":{"app":{"ports":[{"target":3000,"published":"31000","protocol":"tcp"}]}}}\n'; return 0 ;;
           *" config") return 0 ;;
           *" ps -q app") printf 'app-id\n'; return 0 ;;
@@ -65,6 +68,11 @@ ENV
       fi
       if [ "$1" = "inspect" ]; then printf 'sha256:old-image\n'; return 0; fi
       return 0
+    }
+    pg_dump() { printf 'host pg_dump %s\n' "$*" >> "$log"; printf 'custom-dump'; }
+    pg_restore() {
+      printf 'host pg_restore %s\n' "$*" >> "$log"
+      if [ "$*" = "--list" ]; then cat >/dev/null; else [ "${restoreFails ? "1" : "0"}" = "0" ]; fi
     }
     curl() { [ "$(cat "$state")" = "old" ]; }
     set +e
@@ -100,6 +108,40 @@ describe("self-host update rollback lifecycle", () => {
     expect(result.status, result.error?.message ?? result.stderr).toBe(0);
     expect(result.stdout).toContain("Automatic rollback stopped: database restore failed");
     expect(result.stdout).toContain("Keep app and cron stopped");
+    expect(result.stdout).toMatch(/old-compose\.yml.* stop cron app/);
+    expect(result.stdout).not.toMatch(/old-compose\.yml.* up -d app/);
+  }, shellTimeout(20_000));
+
+  it("keeps the optional web update mounts during candidate startup and rollback", () => {
+    const result = runRollbackScenario(false, true);
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    expect(result.stdout).toMatch(/candidate-compose\.yml.*docker-compose\.web-update\.yml.*up -d --no-deps app/);
+    expect(result.stdout).toMatch(/old-compose\.yml.*docker-compose\.web-update\.yml.*up -d app/);
+    expect(result.stdout).toContain("Previous version restored successfully.");
+  }, shellTimeout(20_000));
+
+  it.each([false, true])("rolls back an external database with the host tools (web update: %s)", (webUpdate) => {
+    const result = runRollbackScenario(false, webUpdate, true);
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    expect(result.stdout).toContain("Candidate update failed: candidate health check failed");
+    expect(result.stdout).toContain(`host pg_dump -Fc --dbname=${externalDatabaseUrl}\n`);
+    const restored = result.stdout.match(
+      /^host pg_restore --clean --if-exists --exit-on-error --no-owner --no-privileges --dbname=(\S+) \S+\/backups\/update-rollback-\w+\.dump$/m,
+    );
+    expect(restored?.[1]).toBe(externalDatabaseUrl);
+    expect(result.stdout).toContain("Previous version restored successfully.");
+    expect(result.stdout).not.toMatch(/ exec -T db | up -d db$/m);
+    const oldApp = webUpdate
+      ? /old-compose\.yml.*docker-compose\.web-update\.yml.*up -d app$/m
+      : /old-compose\.yml up -d app$/m;
+    expect(result.stdout).toMatch(oldApp);
+  }, shellTimeout(20_000));
+
+  it("keeps writers stopped and preserves the dump when an external database restore fails", () => {
+    const result = runRollbackScenario(true, false, true);
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
+    expect(result.stdout).toContain("Automatic rollback stopped: database restore failed");
+    expect(result.stdout).toMatch(/Rollback dump preserved at: \S+\/backups\/update-rollback-\w+\.dump/);
     expect(result.stdout).toMatch(/old-compose\.yml.* stop cron app/);
     expect(result.stdout).not.toMatch(/old-compose\.yml.* up -d app/);
   }, shellTimeout(20_000));

@@ -1,3 +1,4 @@
+import { formNodeProtocols, readFormNodes } from "@subboost/core/subscription/form-node-source";
 import { validateSubBoostTemplateConfig } from "@subboost/core/templates/config-template";
 import type { ParsedNode } from "@subboost/core/types/node";
 import type { SubBoostTemplateConfig } from "@subboost/core/types/template-config";
@@ -139,12 +140,29 @@ function parseSources(value: unknown): SubscriptionSource[] {
       !isRecord(source) ||
       typeof source.id !== "string" ||
       typeof source.content !== "string" ||
-      !["url", "yaml", "nodes"].includes(source.type as string)
+      !["url", "yaml", "nodes"].includes(source.type as string) ||
+      (source.formNodeSource && !isFormNodeSource(source, source.content))
     ) {
       throw new Error(`sources[${index}] 无效。`);
     }
     return source as unknown as SubscriptionSource;
   });
+}
+
+// The source list parses form node sources while rendering, so a malformed one must not reach the store.
+function isFormNodeSource(source: Record<string, unknown>, content: string): boolean {
+  if (source.formNodeSource !== true || source.type !== "yaml") return false;
+  try {
+    const nodes: unknown = readFormNodes(content);
+    return Array.isArray(nodes) && nodes.every((node) =>
+      isRecord(node) &&
+      typeof node.name === "string" &&
+      typeof node.type === "string" &&
+      Object.hasOwn(formNodeProtocols, node.type)
+    );
+  } catch {
+    return false;
+  }
 }
 
 function parseListenerPorts(value: unknown): Record<string, number> {

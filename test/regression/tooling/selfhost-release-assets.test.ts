@@ -1,7 +1,9 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const requireCjs = createRequire(import.meta.url);
@@ -45,6 +47,15 @@ function expectExecutable(filePath: string): void {
   expect(statSync(filePath).mode & 0o111).not.toBe(0);
 }
 
+function writeManagerFixture(root: string): void {
+  writeText(
+    root,
+    "local/scripts/subboost.sh",
+    "#!/usr/bin/env bash\r\n# BEGIN MAINTENANCE MODULE\r\nsource example.sh\r\n# END MAINTENANCE MODULE\r\nbackup_cmd\r\n",
+  );
+  writeText(root, "local/scripts/subboost-maintenance.sh", "backup_cmd() { echo subboost; }\r\n");
+}
+
 function withTempVersionRepo(run: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "subboost-public-release-assets-"));
   try {
@@ -68,7 +79,7 @@ function withTempVersionRepo(run: (root: string) => void): void {
         "",
       ].join("\r\n"),
     );
-    writeText(root, "public/local/scripts/subboost.sh", "#!/usr/bin/env bash\r\necho subboost\r\n");
+    writeManagerFixture(join(root, "public"));
     run(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -132,7 +143,10 @@ describe("public selfhost release assets script", () => {
       expect(installScript).not.toContain(
         'DEFAULT_COMPOSE_URL="https://github.com/SubBoost/subboost/releases/latest/download/docker-compose.image.yml"'
       );
-      expect(readFileSync(join(bundle.output, "subboost-manager"), "utf8")).not.toContain("\r");
+      const manager = readFileSync(join(bundle.output, "subboost-manager"), "utf8");
+      expect(manager).not.toContain("\r");
+      expect(manager).toContain("backup_cmd() { echo subboost; }\nbackup_cmd\n");
+      expect(manager).not.toContain("source example.sh");
       const releaseCompose = readFileSync(join(bundle.output, "docker-compose.image.yml"), "utf8");
       expect(releaseCompose).toContain(
         "image: ${SUBBOOST_CANDIDATE_IMAGE:-ghcr.io/subboost/subboost@sha256:abc123}",
@@ -148,6 +162,56 @@ describe("public selfhost release assets script", () => {
       );
     });
   }, 10_000);
+
+  it("limits a fork's web updates to the releases of that fork", () => {
+    const repositoryRoot = fileURLToPath(new URL("../../..", import.meta.url));
+    const output = mkdtempSync(join(tmpdir(), "subboost-fork-release-assets-"));
+    const managerPath = join(output, "subboost-manager");
+    const releaseArgs = (repository: string) =>
+      publicReleaseAssets.parseArgs([
+        "--output",
+        output,
+        "--build-sha",
+        "abcdef1234567890",
+        "--release-tag",
+        "v9.8.7",
+        "--base-url",
+        `https://github.com/${repository}/releases/download/v9.8.7`,
+      ]);
+    const buildManager = (repository: string) => {
+      publicReleaseAssets.createBundle(repositoryRoot, releaseArgs(repository));
+      return readFileSync(managerPath, "utf8");
+    };
+    try {
+      const upstreamManager = buildManager("SubBoost/subboost");
+      expect(buildManager("example-owner/subboost")).toBe(
+        upstreamManager.replace(
+          'WEB_UPDATE_REPOSITORY="SubBoost/subboost"',
+          'WEB_UPDATE_REPOSITORY="example-owner/subboost"',
+        ),
+      );
+      const result = spawnSync("bash", ["-s", managerPath], {
+        encoding: "utf8",
+        env: { ...process.env, SUBBOOST_SCRIPT_SOURCE_ONLY: "1" },
+        input: `
+          source "$1"
+          for owner in example-owner SubBoost; do
+            url="https://github.com/$owner/subboost/releases/latest/download/release.json"
+            if official_web_update_asset "$url" release.json; then echo "$owner accepted"; else echo "$owner refused"; fi
+          done
+        `,
+      });
+      expect(result.stdout, result.stderr).toBe("example-owner accepted\nSubBoost refused\n");
+
+      withTempVersionRepo((root) => {
+        expect(() =>
+          publicReleaseAssets.createBundle(join(root, "public"), releaseArgs("example-owner/subboost")),
+        ).toThrow('Expected exactly one WEB_UPDATE_REPOSITORY="SubBoost/subboost" in the release manager, found 0.');
+      });
+    } finally {
+      rmSync(output, { recursive: true, force: true });
+    }
+  }, TEMP_REPO_TEST_TIMEOUT_MS);
 
   it("honors GitHub workflow environment defaults and validates empty explicit release args", () => {
     process.env.SUBBOOST_RELEASE_ASSET_BASE_URL = "https://github.com/SubBoost/subboost/releases/download/v9.8.7";
@@ -309,7 +373,7 @@ describe("public selfhost release assets script", () => {
         "services:\n  app:\n    image: ${SUBBOOST_IMAGE:?set SUBBOOST_IMAGE}\n",
       );
       writeText(root, "local/scripts/install.sh", "#!/usr/bin/env bash\necho install\n");
-      writeText(root, "local/scripts/subboost.sh", "#!/usr/bin/env bash\necho subboost\n");
+      writeManagerFixture(root);
 
       expect(() => publicReleaseAssets.buildManifest(root, publicReleaseAssets.parseArgs([]))).toThrow(
         "git rev-parse HEAD failed"
