@@ -164,7 +164,7 @@ function buildLocalSubscriptionConfig(
   return migrateFilteredProxyGroupsConfig(config);
 }
 
-function assertNodeNameFilterKeepsOutput(
+export function assertNodeNameFilterKeepsOutput(
   nodes: ParsedNode[],
   config: Record<string, unknown>
 ): void {
