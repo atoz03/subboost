@@ -7,7 +7,8 @@ type Field = {
   label: string;
   required?: boolean;
   requiredUnless?: { key: string; message: string };
-  kind?: "port" | "secret" | "multiline" | "boolean" | "list" | "version";
+  kind?: "port" | "secret" | "multiline" | "boolean" | "list" | "version" | "number" | "choice";
+  choices?: readonly { value: string; label: string }[];
 };
 
 const endpoint: Field[] = [
@@ -72,6 +73,37 @@ export const formNodeProtocols = {
       udp,
     ],
   },
+  sudoku: {
+    label: "Sudoku",
+    fields: [
+      ...endpoint,
+      { key: "key", label: "密钥", kind: "secret", required: true },
+      { key: "server-key", label: "服务端公钥 (v2)", kind: "secret" },
+      {
+        key: "table-type",
+        label: "编码表",
+        kind: "choice",
+        choices: [
+          { value: "", label: "默认" },
+          { value: "prefer_ascii", label: "prefer_ascii" },
+          { value: "prefer_entropy", label: "prefer_entropy" },
+        ],
+      },
+      { key: "padding-rate", label: "填充率 (0-1)", kind: "number" },
+      {
+        key: "udp-mode",
+        label: "UDP 模式 (v2)",
+        kind: "choice",
+        choices: [
+          { value: "", label: "默认" },
+          { value: "on", label: "on" },
+          { value: "off", label: "off" },
+          { value: "force", label: "force" },
+        ],
+      },
+      { key: "conns", label: "会话池大小 (v2)", kind: "number" },
+    ],
+  },
 } satisfies Record<string, { label: string; fields: Field[] }>;
 
 export type FormNodeProtocol = keyof typeof formNodeProtocols;
@@ -115,9 +147,12 @@ export function applyFormNodeValues(
     if (kind === "port" && value && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535)) {
       errors[key] = "请输入 1–65535 之间的端口";
     }
+    if (kind === "number" && value && !Number.isFinite(Number(value))) {
+      errors[key] = "请输入有效数字";
+    }
     if (key === "name" && value && takenNames.includes(value)) errors[key] = "同一来源内的节点名称不能重复";
     if (!value) delete next[key];
-    else if (kind === "port" || kind === "version") next[key] = Number(value);
+    else if (kind === "port" || kind === "version" || kind === "number") next[key] = Number(value);
     else if (kind === "boolean") next[key] = value === "true";
     else if (kind === "list") next[key] = value.split("\n").map((line) => line.trim()).filter(Boolean);
     else next[key] = value;

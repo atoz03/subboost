@@ -57,4 +57,33 @@ describe("form node source", () => {
     expect(writeFormNodes([])).toBe(EMPTY_FORM_NODE_SOURCE);
     expect(readFormNodes(EMPTY_FORM_NODE_SOURCE)).toEqual([]);
   });
+
+  it("round-trips a Sudoku v2 (Tsudoku) form node and validates numeric fields", () => {
+    expect(applyFormNodeValues({ name: "", type: "sudoku" }, {
+      name: "Tsudoku", server: "example.com", port: "8443", key: "priv", "padding-rate": "bad",
+    }, [])).toEqual({ errors: { "padding-rate": "请输入有效数字" } });
+
+    const created = applyFormNodeValues({ name: "", type: "sudoku" }, {
+      name: "Tsudoku",
+      server: "example.com",
+      port: "8443",
+      key: "user-priv",
+      "server-key": "srv-pub",
+      "table-type": "prefer_ascii",
+      "padding-rate": "0.1",
+      "udp-mode": "on",
+      conns: "2",
+    }, []);
+    if (!("node" in created)) throw new Error("Expected a sudoku form node");
+    const [node] = readFormNodes(writeFormNodes([created.node]));
+    expect(node).toMatchObject({
+      type: "sudoku",
+      "server-key": "srv-pub",
+      "table-type": "prefer_ascii",
+      "padding-rate": 0.1,
+      "udp-mode": "on",
+      conns: 2,
+    });
+    expect(readFormNodeValues(node)).toMatchObject({ "padding-rate": "0.1", "udp-mode": "on", conns: "2" });
+  });
 });

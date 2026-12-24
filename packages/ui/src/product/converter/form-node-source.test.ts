@@ -202,5 +202,10 @@ describe("form node source", () => {
     expect(dialog()).toContain("私钥内容 private-key");
     click("WireGuard");
     expect(dialog()).toContain("转发网段（每行一项） allowed-ips");
+    click("Sudoku");
+    expect(dialog()).toContain("服务端公钥 (v2) server-key");
+    expect(dialog()).toContain("v1.19.36");
+    click("prefer_ascii");
+    click("force");
   });
 });

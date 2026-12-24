@@ -50,5 +50,38 @@ export function normalizeProtocolFields(node: Record<string, unknown>): Record<s
     }
     for (const key of Object.keys(fields)) delete out[key];
   }
+  if (out.type === "sudoku") {
+    if (out["padding-rate"] !== undefined) {
+      const rate = typeof out["padding-rate"] === "number"
+        ? out["padding-rate"]
+        : typeof out["padding-rate"] === "string" && out["padding-rate"].trim() !== ""
+          ? Number(out["padding-rate"])
+          : NaN;
+      if (!Number.isFinite(rate) || rate < 0 || rate > 1) throw new Error("Sudoku padding-rate 必须在 0 到 1 之间");
+      out["padding-rate"] = rate;
+    }
+    if (out.conns !== undefined) {
+      const conns = typeof out.conns === "number"
+        ? out.conns
+        : typeof out.conns === "string" && /^\d+$/.test(out.conns.trim())
+          ? Number(out.conns)
+          : NaN;
+      if (!Number.isInteger(conns) || conns < 1) throw new Error("Sudoku conns 必须是正整数");
+      out.conns = conns;
+    }
+    const isV2 = typeof out["server-key"] === "string" && out["server-key"].trim() !== "";
+    if (out["udp-mode"] !== undefined) {
+      const mode = typeof out["udp-mode"] === "string" ? out["udp-mode"].trim() : "";
+      if (!isV2 || !["on", "off", "force"].includes(mode)) throw new Error("Sudoku udp-mode 无效");
+      out["udp-mode"] = mode;
+    }
+    if (isV2 && out["table-type"] !== undefined) {
+      const tableType = typeof out["table-type"] === "string" ? out["table-type"].trim() : "";
+      if (tableType && !["prefer_ascii", "prefer_entropy"].includes(tableType)) {
+        throw new Error("Sudoku v2 table-type 仅支持 prefer_ascii 或 prefer_entropy");
+      }
+      if (tableType) out["table-type"] = tableType;
+    }
+  }
   return out;
 }

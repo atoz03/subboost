@@ -40,4 +40,37 @@ describe("upstream protocol field preservation", () => {
     expect(sanitizeMihomoProxyNode({ type: "wireguard", reserved: "1,2,3" }).reserved).toEqual([1, 2, 3]);
     expect(sanitizeMihomoProxyNode({ type: "wireguard", reserved: "U4AnAA==" })).not.toHaveProperty("reserved");
   });
+
+  it("preserves Sudoku v2 (Tsudoku) fields through YAML generation and rejects invalid values", () => {
+    const input = {
+      name: "Tsudoku",
+      type: "sudoku",
+      server: "local.subboost.test",
+      port: 8443,
+      key: "user-private-key",
+      "server-key": "server-public-key",
+      "table-type": "prefer_entropy",
+      "padding-rate": "0.15",
+      "udp-mode": "force",
+      conns: "3",
+      httpmask: { disable: false, tls: true, host: "example.com" },
+    };
+    const parsed = parseSubscription(yaml.dump({ proxies: [input] }));
+    expect(parsed.errors).toEqual([]);
+    const generated = yaml.load(generateClashYaml({ nodes: parsed.nodes })) as { proxies: Array<Record<string, unknown>> };
+    expect(generated.proxies[0]).toMatchObject({
+      type: "sudoku",
+      key: "user-private-key",
+      "server-key": "server-public-key",
+      "table-type": "prefer_entropy",
+      "padding-rate": 0.15,
+      "udp-mode": "force",
+      conns: 3,
+      httpmask: { disable: false, tls: true, host: "example.com" },
+    });
+    expect(parseSubscription(yaml.dump({ proxies: [{ ...input, "padding-rate": 1.5 }] })).nodes).toHaveLength(0);
+    expect(parseSubscription(yaml.dump({ proxies: [{ ...input, conns: 0 }] })).nodes).toHaveLength(0);
+    expect(parseSubscription(yaml.dump({ proxies: [{ ...input, "udp-mode": "bad" }] })).nodes).toHaveLength(0);
+    expect(parseSubscription(yaml.dump({ proxies: [{ ...input, "table-type": "up_ascii_down_entropy" }] })).nodes).toHaveLength(0);
+  });
 });

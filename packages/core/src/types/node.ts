@@ -399,8 +399,34 @@ export interface MasqueNode extends BaseNode {
   alpn?: string[];
 }
 
+export interface SudokuHttpMaskOptions {
+  disable?: boolean;
+  mode?: string;
+  tls?: boolean;
+  host?: string;
+  "path-root"?: string;
+  multiplex?: string;
+}
+
 export interface SudokuNode extends BaseNode {
   type: "sudoku";
+  key?: string;
+  "server-key"?: string;
+  "aead-method"?: string;
+  "table-type"?: string;
+  "padding-rate"?: number;
+  "udp-mode"?: string;
+  conns?: number;
+  httpmask?: SudokuHttpMaskOptions;
+  "padding-min"?: number;
+  "padding-max"?: number;
+  "enable-pure-downlink"?: boolean;
+  multiplex?: string;
+  "custom-table"?: string;
+  "custom-tables"?: string[];
+  "http-mask"?: boolean;
+  "http-mask-mode"?: string;
+  "http-mask-host"?: string;
 }
 
 /** Mihomo Tailscale outbound; login state and peers belong to the client runtime. */

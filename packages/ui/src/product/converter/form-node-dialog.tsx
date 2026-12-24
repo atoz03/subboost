@@ -87,16 +87,17 @@ export function FormNodeDialog({
 
         <DialogBody className="space-y-3">
           <div className="grid items-start gap-3 sm:grid-cols-2">
-            {formNodeFields(protocol).map(({ key, label, kind, required }) => {
+            {formNodeFields(protocol).map(({ key, label, kind, choices, required }) => {
               const fieldLabel = label.toLowerCase() === key ? label : `${label} ${key}`;
               const value = values[key] ?? "";
               const props = { label: fieldLabel, required, error: errors[key] };
-              if (kind === "boolean" || kind === "version") {
+              if (kind === "boolean" || kind === "version" || kind === "choice") {
+                const options = kind === "boolean" ? booleanChoices : kind === "version" ? versionChoices : (choices ?? []);
                 return (
                   <div key={key} className="grid gap-3">
                     <p className="text-sm font-medium text-fg-70">{fieldLabel}</p>
                     <ChoiceGroup label={fieldLabel} className="gap-1">
-                      {(kind === "boolean" ? booleanChoices : versionChoices).map((choice) => (
+                      {options.map((choice) => (
                         <ChoiceChip key={choice.value} label={choice.label} selected={choice.value === value}
                           className="min-h-8 px-2.5 py-1 text-xs" onClick={() => update(key, choice.value)} />
                       ))}
@@ -126,6 +127,11 @@ export function FormNodeDialog({
               {hasDuplicateTailscaleStateDir(values["state-dir"] ?? "", tailscaleStateDirs) && (
                 <p role="status" className="text-amber-300">另一个 Tailscale 节点使用同一状态目录，可能共享登录状态。</p>
               )}
+            </div>
+          )}
+          {protocol === "sudoku" && (
+            <div className="space-y-1 text-xs text-fg-60">
+              <p>Sudoku v2 (Tsudoku) 需要 Mihomo v1.19.36 或更新版本，填写 server-key 即启用 v2。</p>
             </div>
           )}
         </DialogBody>
